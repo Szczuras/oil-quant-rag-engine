@@ -255,27 +255,50 @@ class OilNewsCatalystScorer:
         )
 
     def score_batch(
-        self, headlines: Sequence[RawHeadline | dict[str, Any]]
+        self, headlines: Sequence[RawHeadline | dict[str, Any]], max_gemini_calls: int = 8
     ) -> list[HeadlineCatalyst]:
-        """Score a sequence of RawHeadline objects or headline dicts."""
+        """Score a sequence of RawHeadline objects or headline dicts, capping uncached Gemini calls to avoid 429s."""
         scored: list[HeadlineCatalyst] = []
+        gemini_calls = 0
+        api_key = self.config.gemini_api_key or os.environ.get("GEMINI_API_KEY")
+
         for item in headlines:
             if isinstance(item, RawHeadline):
+                source, text, pub_ts, h_hash = (
+                    item.source,
+                    item.text,
+                    item.published_ts,
+                    item.headline_hash,
+                )
+            else:
+                source = str(item.get("source", "unknown"))
+                text = str(item["text"])
+                pub_ts = str(item.get("published_ts", ""))
+                h_hash = item.get("headline_hash") or compute_headline_hash(text)
+
+            if self.cache_lookup is not None:
+                cached = self.cache_lookup(h_hash)
+                if cached is not None:
+                    scored.append(cached)
+                    continue
+
+            if api_key and gemini_calls < max_gemini_calls:
+                gemini_calls += 1
                 scored.append(
                     self.score_headline(
-                        source=item.source,
-                        text=item.text,
-                        published_ts=item.published_ts,
-                        headline_hash=item.headline_hash,
+                        source=source,
+                        text=text,
+                        published_ts=pub_ts,
+                        headline_hash=h_hash,
                     )
                 )
             else:
                 scored.append(
-                    self.score_headline(
-                        source=str(item.get("source", "unknown")),
-                        text=str(item["text"]),
-                        published_ts=str(item.get("published_ts", "")),
-                        headline_hash=item.get("headline_hash"),
+                    self._score_with_keywords(
+                        source=source,
+                        text=text,
+                        published_ts=pub_ts,
+                        headline_hash=h_hash,
                     )
                 )
         return scored

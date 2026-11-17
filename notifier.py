@@ -500,7 +500,7 @@ def format_alert_message(
             )
             lines.append(f"  Prawdopodobny przedział: {esc(f'${p10:.2f} – ${p90:.2f}')}")
 
-    # Key Catalysts & News section
+    # Key Catalysts & News section (deduplicated so identical explanations/topics never repeat)
     non_noise = [
         c for c in catalysts
         if str(c["catalyst"] if isinstance(c, dict) else c.catalyst).lower() != "noise"
@@ -508,14 +508,21 @@ def format_alert_message(
     if non_noise:
         lines.append("")
         lines.append("📰 *Główne Czynniki i Newsy*")
-        for c in non_noise[:3]:
+        seen_titles: set[str] = set()
+        seen_explanations: set[str] = set()
+        rendered_count = 0
+
+        for c in non_noise:
+            if rendered_count >= 3:
+                break
             raw_cat = str(c["catalyst"] if isinstance(c, dict) else c.catalyst).lower()
             raw_impact = str(c["oil_impact"] if isinstance(c, dict) else c.oil_impact).lower()
             source = str(c.get("source", "") if isinstance(c, dict) else getattr(c, "source", ""))
             text = str(c["text"] if isinstance(c, dict) else c.text)
-            clean_reason = _clean_reason_text(
-                str(c.get("reason", "") if isinstance(c, dict) else getattr(c, "reason", ""))
-            )
+            raw_reason = str(c.get("reason", "") if isinstance(c, dict) else getattr(c, "reason", ""))
+            is_fallback = raw_reason.strip().startswith("[keyword-fallback]")
+            clean_reason = _clean_reason_text(raw_reason)
+
             cat_label = _CATALYST_LABELS.get(raw_cat, raw_cat.replace("_", " ").title())
             impact_label = _IMPACT_LABELS.get(raw_impact, raw_impact.title())
             src_part = f" · {esc(source)}" if source else ""
@@ -527,6 +534,14 @@ def format_alert_message(
             else:
                 title_to_show = _extract_clean_headline(text)
                 explanation_to_show = clean_reason
+
+            norm_title = title_to_show.lower().strip()
+            norm_expl = f"{raw_cat}:{raw_impact}:{explanation_to_show.lower().strip()}"
+            if norm_title in seen_titles or norm_expl in seen_explanations:
+                continue
+            seen_titles.add(norm_title)
+            seen_explanations.add(norm_expl)
+            rendered_count += 1
 
             lines.append(f"• {esc(impact_label)} \\(*{esc(cat_label)}*{src_part}\\)")
             if title_to_show:

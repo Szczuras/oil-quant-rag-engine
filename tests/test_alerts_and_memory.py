@@ -215,6 +215,18 @@ def test_markdown_escaping_and_alert_formatting() -> None:
     assert "Similar Past Weeks" not in msg
     assert "Ważne newsy o ropie" in msg
 
+    # Verify duplicate geopolitical fallback explanations are deduplicated (not repeated 3x)
+    geo_reason = (
+        "[keyword-fallback] Napięcia geopolityczne i ryzyko dla dostaw — "
+        "Zaostrzenie sytuacji w kluczowych regionach wydobycia zwiększa ryzyko zakłóceń w transporcie i podbija ceny ropy."
+    )
+    dup_geos = [
+        HeadlineCatalyst("OilPrice", f"Geo headline {i}", "2025-05-15T14:35:00Z", f"g{i}", "geopolitical", "bullish", 0.75, 5, geo_reason)
+        for i in range(3)
+    ]
+    msg_dedup = format_alert_message(spot_price=75.0, forecasts=[fc_5d], catalysts=dup_geos)
+    assert msg_dedup.count("Napięcia geopolityczne i ryzyko dla dostaw") == 1
+
 
 def test_alert_policy_triggers_and_edge_suppression() -> None:
     policy = AlertPolicy(
