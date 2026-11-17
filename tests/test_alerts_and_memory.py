@@ -97,10 +97,10 @@ def test_markdown_escaping_and_alert_formatting() -> None:
         reasons=["high_conf_catalyst(eia_inventory:0.82)"],
         as_of="2025-05-15",
     )
-    assert "Oil Price Outlook" in msg
-    assert "Next 5 Days" in msg
-    assert "US Oil Inventories" in msg
-    assert "Breaking oil news" in msg
+    assert "Prognoza Cen Ropy" in msg
+    assert "Za 5 dni" in msg
+    assert "Zapasy ropy w USA" in msg
+    assert "Ważne newsy o ropie" in msg
     assert "Similar Past Weeks" not in msg
     assert "keyword-fallback" not in msg
     assert "Gulf Coast terminals" not in msg

@@ -280,43 +280,43 @@ class AlertPolicy:
 
 
 _CATALYST_LABELS: Dict[str, str] = {
-    "supply_cut": "Supply Cut",
-    "supply_glut": "Oversupply",
-    "geopolitical": "Geopolitics",
-    "demand_macro": "Global Demand",
-    "eia_inventory": "US Oil Inventories",
-    "usd_rates": "US Dollar & Rates",
-    "noise": "Market News",
+    "supply_cut": "Ograniczenie podaży",
+    "supply_glut": "Nadpodaż",
+    "geopolitical": "Geopolityka",
+    "demand_macro": "Globalny popyt",
+    "eia_inventory": "Zapasy ropy w USA",
+    "usd_rates": "Dolar i stopy proc.",
+    "noise": "Wiadomości rynkowe",
 }
 
 _IMPACT_LABELS: Dict[str, str] = {
-    "bullish": "📈 Upward pressure",
-    "bearish": "📉 Downward pressure",
-    "neutral": "➖ Neutral",
+    "bullish": "📈 Presja wzrostowa",
+    "bearish": "📉 Presja spadkowa",
+    "neutral": "➖ Wpływ neutralny",
 }
 
 
 def _human_horizon(days: int) -> str:
     if days == 5:
-        return "Next 5 Days"
+        return "Za 5 dni"
     if days in (10, 14):
-        return "Next 2 Weeks"
-    return f"Next {days} Days"
+        return "Za 2 tygodnie"
+    return f"Za {days} dni"
 
 
 def _human_reason(reason: str) -> str:
     if reason == "initial_run":
-        return "First report"
+        return "Pierwszy raport"
     if reason == "forced_alert":
-        return "Manual update"
+        return "Ręczne odświeżenie"
     if reason.startswith("forecast_shift"):
-        return "Forecast shifted"
+        return "Zmiana prognozy"
     if reason.startswith("high_conf_catalyst"):
-        return "Breaking oil news"
+        return "Ważne newsy o ropie"
     if reason.startswith("vol_spike_edge"):
-        return "Unusual price swings"
+        return "Nietypowe wahania cen"
     if reason.startswith("weekly_heartbeat"):
-        return "Weekly check-in"
+        return "Cotygodniowe podsumowanie"
     return reason
 
 
@@ -341,31 +341,31 @@ def format_alert_message(
     reasons: Sequence[str] = (),
     as_of: Optional[str] = None,
 ) -> str:
-    """Format an oil price briefing into plain, non-technical Telegram MarkdownV2."""
+    """Format an oil price briefing into plain, non-technical Polish Telegram MarkdownV2."""
     esc = escape_markdown
 
-    headline_outlook = "Mixed / Unclear"
+    headline_outlook = "Brak wyraźnego kierunku"
     if forecasts:
         first_fc = forecasts[0]
         p_up = float(first_fc["p_up"] if isinstance(first_fc, dict) else first_fc.p_up)
         if p_up >= 0.58:
-            headline_outlook = f"📈 Likely to Rise ({p_up:.0%} chance)"
+            headline_outlook = f"📈 Prawdopodobny wzrost (szansa {p_up:.0%})"
         elif p_up <= 0.42:
-            headline_outlook = f"📉 Likely to Fall ({(1.0 - p_up):.0%} chance)"
+            headline_outlook = f"📉 Prawdopodobny spadek (szansa {(1.0 - p_up):.0%})"
         else:
-            headline_outlook = f"⚖️ Mixed / Sideways ({p_up:.0%} chance up)"
+            headline_outlook = f"⚖️ Ruch boczny / mieszany ({p_up:.0%} szans na wzrost)"
 
     date_part = f" \\({esc(as_of)}\\)" if as_of else ""
     lines: List[str] = [
-        f"🛢️ *Oil Price Outlook*{date_part}",
+        f"🛢️ *Prognoza Cen Ropy*{date_part}",
         "",
-        f"Current Oil Price \\(WTI\\): *{esc(f'${spot_price:.2f}')}* / barrel",
-        f"Overall Outlook: *{esc(headline_outlook)}*",
+        f"Aktualna cena ropy \\(WTI\\): *{esc(f'${spot_price:.2f}')}* / baryłkę",
+        f"Ogólna prognoza: *{esc(headline_outlook)}*",
     ]
 
     if forecasts:
         lines.append("")
-        lines.append("📊 *Price Forecast*")
+        lines.append("📊 *Prognoza Cenowa*")
         for fc in forecasts:
             h = int(fc["horizon_days"] if isinstance(fc, dict) else fc.horizon_days)
             p_up = float(fc["p_up"] if isinstance(fc, dict) else fc.p_up)
@@ -373,12 +373,12 @@ def format_alert_message(
             p50 = float(fc["p50_price"] if isinstance(fc, dict) else fc.p50_price)
             p90 = float(fc["p90_price"] if isinstance(fc, dict) else fc.p90_price)
             if p_up >= 0.5:
-                chance_str = f"{p_up:.0%} chance of rising"
+                chance_str = f"{p_up:.0%} szans na wzrost"
             else:
-                chance_str = f"{(1.0 - p_up):.0%} chance of falling"
+                chance_str = f"{(1.0 - p_up):.0%} szans na spadek"
             lines.append(f"• *{_human_horizon(h)}* — {esc(chance_str)}")
-            lines.append(f"  Expected price: *{esc(f'${p50:.2f}')}*")
-            lines.append(f"  Likely range: {esc(f'${p10:.2f} – ${p90:.2f}')}")
+            lines.append(f"  Oczekiwana cena: *{esc(f'${p50:.2f}')}*")
+            lines.append(f"  Prawdopodobny przedział: {esc(f'${p10:.2f} – ${p90:.2f}')}")
 
     non_noise = [
         c for c in catalysts
@@ -386,7 +386,7 @@ def format_alert_message(
     ]
     if non_noise:
         lines.append("")
-        lines.append("📰 *Key News Driving Oil*")
+        lines.append("📰 *Najważniejsze newsy wpływające na ropę*")
         for c in non_noise[:3]:
             raw_cat = str(c["catalyst"] if isinstance(c, dict) else c.catalyst).lower()
             raw_impact = str(c["oil_impact"] if isinstance(c, dict) else c.oil_impact).lower()
@@ -407,6 +407,6 @@ def format_alert_message(
     if reasons:
         human_reasons = [_human_reason(r) for r in reasons]
         lines.append("")
-        lines.append(f"_Sent because: {esc(', '.join(human_reasons))}_")
+        lines.append(f"_Wysłano, ponieważ: {esc(', '.join(human_reasons))}_")
 
     return "\n".join(lines)
