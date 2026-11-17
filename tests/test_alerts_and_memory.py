@@ -236,3 +236,24 @@ def test_orchestrator_end_to_end_offline(tmp_path: Path, monkeypatch: pytest.Mon
         assert summary["delivery_result"]["dry_run"] is True
     finally:
         orch.close()
+
+
+def test_telegram_notifier_plain_text_fallback_on_400_parse_error() -> None:
+    session = MagicMock()
+    bad_resp = MagicMock()
+    bad_resp.ok = False
+    bad_resp.status_code = 400
+    bad_resp.text = '{"ok":false,"error_code":400,"description":"Bad Request: can\'t parse entities"}'
+
+    ok_resp = MagicMock()
+    ok_resp.ok = True
+    ok_resp.status_code = 200
+    ok_resp.json.return_value = {"ok": True, "result": {"message_id": 123}}
+
+    session.post.side_effect = [bad_resp, ok_resp]
+    notifier = TelegramNotifier(bot_token="tok", chat_id="-100123", session=session)
+    res = notifier.send_message("hello *world*")
+    assert res["ok"] is True
+    assert session.post.call_count == 2
+    second_payload = session.post.call_args_list[1].kwargs["json"]
+    assert "parse_mode" not in second_payload

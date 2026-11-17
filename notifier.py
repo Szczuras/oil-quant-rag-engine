@@ -114,6 +114,16 @@ class TelegramNotifier:
         payload = self.build_payload(text, disable_web_page_preview=disable_web_page_preview)
         url = f"{TELEGRAM_API_BASE}/bot{self.bot_token}/sendMessage"
         resp = self._session.post(url, json=payload, timeout=self.timeout)
+        if not resp.ok:
+            body_text = getattr(resp, "text", "")
+            logger.error("Telegram API error %s: %s", resp.status_code, body_text)
+            if resp.status_code == 400 and "parse_mode" in payload and "can't parse entities" in body_text.lower():
+                logger.warning("Retrying Telegram sendMessage without parse_mode due to entity parse error.")
+                fallback_payload = dict(payload)
+                fallback_payload.pop("parse_mode", None)
+                resp = self._session.post(url, json=fallback_payload, timeout=self.timeout)
+                if not resp.ok:
+                    logger.error("Telegram plain-text fallback error %s: %s", resp.status_code, getattr(resp, "text", ""))
         resp.raise_for_status()
         return resp.json()
 
