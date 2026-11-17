@@ -1,0 +1,78 @@
+name: Oil Quant RAG Engine
+
+on:
+  schedule:
+    # Daily weekday run at 13:00 UTC (ahead of NYMEX WTI regular session)
+    - cron: "0 13 * * 1-5"
+    # Wednesday EIA Weekly Petroleum Status Report window (10:30 AM ET -> 14:35 / 15:35 UTC)
+    - cron: "35 14 * * 3"
+    - cron: "35 15 * * 3"
+  repository_dispatch:
+    types: [oil-news-spike]
+  workflow_dispatch:
+    inputs:
+      force_alert:
+        description: "Force Telegram alert delivery regardless of policy"
+        required: false
+        type: boolean
+        default: false
+      backtest:
+        description: "Run purged walk-forward backtest"
+        required: false
+        type: boolean
+        default: false
+      lookback:
+        description: "Market data lookback period (e.g., 5y, 2y)"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  run-oil-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Restore SQLite engine state
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: oil-engine-state-${{ github.run_id }}
+          restore-keys: |
+            oil-engine-state-
+
+      - name: Run Oil Quant RAG Engine
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+        run: |
+          ARGS=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ inputs.force_alert }}" = "true" ]; then
+              ARGS="$ARGS --force-alert"
+            fi
+            if [ "${{ inputs.backtest }}" = "true" ]; then
+              ARGS="$ARGS --backtest"
+            fi
+            if [ -n "${{ inputs.lookback }}" ]; then
+              ARGS="$ARGS --lookback ${{ inputs.lookback }}"
+            fi
+          fi
+          python main.py $ARGS

@@ -1,0 +1,238 @@
+"""Tests for TelegramNotifier, AlertPolicy, EngineStateStore, RegimeRetriever, and Orchestrator."""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import numpy as np
+import pandas as pd
+import pytest
+import requests
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from config import EngineConfig, HeadlineCatalyst, compute_headline_hash
+from forecaster import OilForecast, OilQuantForecaster
+from main import OilQuantOrchestrator
+from market_data import OilMarketDataProcessor
+from notifier import AlertPolicy, TelegramNotifier, escape_markdown, format_alert_message
+from regime_memory import RegimeRetriever
+from state_store import EngineStateStore
+
+
+def _make_market_df(n_days: int = 140, seed: int = 99) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("2024-01-02", periods=n_days)
+    close = 72.0 * np.exp(np.cumsum(rng.normal(0.0002, 0.018, size=n_days)))
+    data: dict[str, np.ndarray] = {"close": close}
+    for col in OilMarketDataProcessor.FEATURE_COLUMNS:
+        data[col] = rng.normal(0.0, 1.0, size=n_days)
+    data["vol_ratio_5_20"] = np.full(n_days, 1.1)
+    return pd.DataFrame(data, index=dates)
+
+
+def test_telegram_notifier_dm_group_and_supergroup_topic_payloads() -> None:
+    # Private DM
+    dm = TelegramNotifier(bot_token="tok", chat_id="123456789", dry_run=True)
+    p_dm = dm.build_payload("hello")
+    assert p_dm["chat_id"] == 123456789
+    assert "message_thread_id" not in p_dm
+    assert p_dm["parse_mode"] == "MarkdownV2"
+
+    # Group (negative chat_id)
+    grp = TelegramNotifier(bot_token="tok", chat_id="-1009876543210", dry_run=True)
+    p_grp = grp.build_payload("group msg")
+    assert p_grp["chat_id"] == -1009876543210
+    assert "message_thread_id" not in p_grp
+
+    # Supergroup Topic (negative chat_id + message_thread_id)
+    session = MagicMock(spec=requests.Session)
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"ok": True, "result": {"message_id": 77}}
+    session.post.return_value = mock_resp
+
+    topic = TelegramNotifier(
+        bot_token="bot123:ABC",
+        chat_id="-1009876543210",
+        message_thread_id="42",
+        dry_run=False,
+        session=session,
+    )
+    res = topic.send_message("topic alert")
+    assert res["ok"] is True
+    session.post.assert_called_once()
+    call = session.post.call_args
+    assert call.args[0] == "https://api.telegram.org/botbot123:ABC/sendMessage"
+    assert call.kwargs["json"]["chat_id"] == -1009876543210
+    assert call.kwargs["json"]["message_thread_id"] == 42
+
+
+def test_markdown_escaping_and_alert_formatting() -> None:
+    escaped = escape_markdown("CL=F +2.5% (OPEC) [test]!")
+    for ch in ("=", "+", ".", "(", ")", "[", "]", "!"):
+        assert f"\\{ch}" in escaped
+
+    fc = OilForecast(5, 0.65, -0.03, 0.015, 0.06, 72.75, 76.12, 79.50)
+    cat = HeadlineCatalyst(
+        source="EIA",
+        text="Crude draw of 4.1M barrels",
+        published_ts="2025-05-15T14:35:00Z",
+        headline_hash="h1",
+        catalyst="eia_inventory",
+        oil_impact="bullish",
+        confidence=0.82,
+        horizon=5,
+        reason="Draw",
+    )
+    msg = format_alert_message(
+        spot_price=75.0,
+        forecasts=[fc],
+        catalysts=[cat],
+        reasons=["high_conf_catalyst(eia_inventory:0.82)"],
+        as_of="2025-05-15",
+    )
+    assert "WTI Crude" in msg
+    assert "5d" in msg
+    assert "eia\\_inventory" in msg
+
+
+def test_alert_policy_triggers_and_edge_suppression() -> None:
+    policy = AlertPolicy(
+        forecast_shift_threshold=0.10,
+        catalyst_confidence_threshold=0.75,
+        vol_spike_threshold=2.0,
+        heartbeat_days=7,
+    )
+    now = datetime(2025, 5, 15, 15, 0, tzinfo=timezone.utc)
+    prev_run = {
+        "created_at": (now - timedelta(days=1)).isoformat(),
+        "p_up": 0.55,
+        "vol_ratio_5_20": 1.2,
+    }
+
+    # Quiet run -> no alert
+    quiet = policy.evaluate({"p_up": 0.57, "vol_ratio_5_20": 1.3}, last_delivered_run=prev_run, now=now)
+    assert quiet.should_alert is False
+
+    # Forecast shift >= 0.10 -> alert
+    shifted = policy.evaluate({"p_up": 0.67, "vol_ratio_5_20": 1.3}, last_delivered_run=prev_run, now=now)
+    assert shifted.should_alert is True
+    assert any("forecast_shift" in r for r in shifted.reasons)
+
+    # Vol spike edge-trigger: fires on crossing >= 2.0, suppressed if already >= 2.0
+    spike = policy.evaluate({"p_up": 0.56, "vol_ratio_5_20": 2.2}, last_delivered_run=prev_run, now=now)
+    assert spike.should_alert is True
+    assert any("vol_spike_edge" in r for r in spike.reasons)
+
+    already_high = policy.evaluate(
+        {"p_up": 0.56, "vol_ratio_5_20": 2.3},
+        last_delivered_run={**prev_run, "vol_ratio_5_20": 2.1},
+        now=now,
+    )
+    assert already_high.should_alert is False
+
+    # Weekly heartbeat
+    old_prev = {**prev_run, "created_at": (now - timedelta(days=8)).isoformat()}
+    hb = policy.evaluate({"p_up": 0.56, "vol_ratio_5_20": 1.2}, last_delivered_run=old_prev, now=now)
+    assert hb.should_alert is True
+    assert any("weekly_heartbeat" in r for r in hb.reasons)
+
+
+def test_state_store_persistence_and_dedup(tmp_path: Path) -> None:
+    db_path = tmp_path / "test_engine.db"
+    c1 = HeadlineCatalyst(
+        source="EIA",
+        text="Crude inventory draw",
+        published_ts="2025-05-14T14:30:00Z",
+        headline_hash=compute_headline_hash("Crude inventory draw"),
+        catalyst="eia_inventory",
+        oil_impact="bullish",
+        confidence=0.78,
+        horizon=5,
+        reason="Draw",
+    )
+    with EngineStateStore(db_path) as store:
+        store.upsert_catalysts([c1, c1])
+        assert store.get_cached_catalyst(c1.headline_hash) == c1
+        assert len(store.get_recent_catalysts()) == 1
+        assert store.get_recent_catalysts(before_ts="2025-05-14T14:00:00Z") == []
+
+        fc = {5: OilForecast(5, 0.61, -0.02, 0.01, 0.05, 73.5, 75.75, 78.75)}
+        r1 = store.save_run("2025-05-14", 75.0, fc, delivered=False)
+        r2 = store.save_run("2025-05-15", 76.0, fc, delivered=True, alert_reasons=["test"])
+        assert store.last_run()["run_id"] == r2
+        assert store.last_delivered_run()["run_id"] == r2
+        store.mark_run_delivered(r1)
+        assert store.last_delivered_run()["run_id"] == r2
+
+
+def test_regime_memory_strict_before_market_date_no_lookahead() -> None:
+    df = _make_market_df(n_days=120, seed=123)
+    cutoff = df.index[-20]
+    cutoff_str = cutoff.strftime("%Y-%m-%d")
+
+    retriever = RegimeRetriever(min_separation_days=5)
+    analogs_orig = retriever.find_market_analogs(
+        df, query_date=cutoff_str, before_market_date=cutoff_str, top_k=5, horizons=(5, 10)
+    )
+    assert len(analogs_orig) > 0
+    for a in analogs_orig:
+        assert a.date < cutoff_str
+
+    # Perturb everything at or after cutoff -> analog dates, distances, and forward returns must be unchanged
+    df_pert = df.copy()
+    df_pert.loc[df_pert.index >= cutoff, "close"] = 999.0
+    for col in OilMarketDataProcessor.FEATURE_COLUMNS:
+        df_pert.loc[df_pert.index > cutoff, col] = 50.0
+
+    analogs_pert = retriever.find_market_analogs(
+        df_pert, query_date=cutoff_str, before_market_date=cutoff_str, top_k=5, horizons=(5, 10)
+    )
+    assert [a.date for a in analogs_orig] == [a.date for a in analogs_pert]
+    for a1, a2 in zip(analogs_orig, analogs_pert):
+        assert a1.distance == pytest.approx(a2.distance)
+        assert a1.forward_returns == a2.forward_returns
+
+    # News analog cutoff audit: catalysts at or after cutoff must be excluded
+    cats = [
+        HeadlineCatalyst("S", "OPEC production cut", "2024-03-01T10:00:00Z", "h_old", "supply_cut", "bullish", 0.8, 10, "Old"),
+        HeadlineCatalyst("S", "OPEC production cut future", f"{cutoff_str}T00:00:00Z", "h_cut", "supply_cut", "bullish", 0.9, 10, "At cutoff"),
+        HeadlineCatalyst("S", "OPEC production cut later", "2099-01-01T00:00:00Z", "h_fut", "supply_cut", "bullish", 0.9, 10, "Future"),
+    ]
+    news_analogs = retriever.find_news_analogs(
+        cats, query_text="OPEC production cut", before_market_date=cutoff_str, top_k=5
+    )
+    assert [n.published_ts for n in news_analogs] == ["2024-03-01T10:00:00Z"]
+
+
+def test_orchestrator_end_to_end_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    df = _make_market_df(n_days=140, seed=77)
+    mock_proc = MagicMock(spec=OilMarketDataProcessor)
+    mock_proc.fetch_and_prepare_data.return_value = df
+
+    mock_ingestor = MagicMock()
+    mock_ingestor.fetch_all.return_value = []
+
+    cfg = EngineConfig(db_path=str(tmp_path / "orch.db"), horizons=(5, 10))
+    orch = OilQuantOrchestrator(
+        config=cfg,
+        use_state=True,
+        dry_run_notifications=True,
+        market_processor=mock_proc,
+        news_ingestor=mock_ingestor,
+        forecaster=OilQuantForecaster(config=cfg, model_backend="numpy"),
+    )
+    try:
+        summary = orch.run(force_alert=True, run_backtest=False)
+        assert summary["run_id"] is not None
+        assert set(summary["forecasts"].keys()) == {"5", "10"}
+        assert summary["alert_decision"]["should_alert"] is True
+        assert summary["delivery_result"]["dry_run"] is True
+    finally:
+        orch.close()

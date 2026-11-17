@@ -1,0 +1,239 @@
+"""Orchestrator and CLI entrypoint for the Oil Quant RAG Engine."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+from typing import Any, Dict, List, Optional, Sequence
+
+from backtester import WalkForwardBacktester
+from config import EngineConfig, HeadlineCatalyst
+from forecaster import OilForecast, OilQuantForecaster
+from market_data import OilMarketDataProcessor
+from news_ingestor import OilNewsIngestor
+from news_scorer import OilNewsCatalystScorer
+from notifier import AlertDecision, AlertPolicy, TelegramNotifier, format_alert_message
+from regime_memory import RegimeContext, RegimeRetriever
+from state_store import EngineStateStore
+
+logger = logging.getLogger("oil_quant.main")
+
+
+class OilQuantOrchestrator:
+    """Coordinates market data, news scoring, forecasting, regime memory, and Telegram alerts."""
+
+    def __init__(
+        self,
+        config: Optional[EngineConfig] = None,
+        use_state: bool = True,
+        dry_run_notifications: Optional[bool] = None,
+        market_processor: Optional[OilMarketDataProcessor] = None,
+        news_ingestor: Optional[OilNewsIngestor] = None,
+        news_scorer: Optional[OilNewsCatalystScorer] = None,
+        forecaster: Optional[OilQuantForecaster] = None,
+        regime_retriever: Optional[RegimeRetriever] = None,
+        backtester: Optional[WalkForwardBacktester] = None,
+        state_store: Optional[EngineStateStore] = None,
+        alert_policy: Optional[AlertPolicy] = None,
+        notifier: Optional[TelegramNotifier] = None,
+    ) -> None:
+        self.config = config or EngineConfig()
+        self.use_state = use_state
+
+        self.state_store = state_store
+        if self.use_state and self.state_store is None:
+            self.state_store = EngineStateStore(self.config.db_path)
+
+        self.market_processor = market_processor or OilMarketDataProcessor(self.config)
+        self.news_ingestor = news_ingestor or OilNewsIngestor(self.config)
+        cache_lookup = self.state_store.get_cached_catalyst if self.state_store is not None else None
+        self.news_scorer = news_scorer or OilNewsCatalystScorer(self.config, cache_lookup=cache_lookup)
+        self.forecaster = forecaster or OilQuantForecaster(self.config)
+        self.regime_retriever = regime_retriever or RegimeRetriever()
+        self.backtester = backtester or WalkForwardBacktester(self.config)
+        self.alert_policy = alert_policy or AlertPolicy(
+            catalyst_confidence_threshold=getattr(self.config, "alert_min_confidence", 0.75),
+        )
+
+        if notifier is not None:
+            self.notifier = notifier
+        else:
+            bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+            chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+            thread_id = os.environ.get("TELEGRAM_THREAD_ID", "").strip() or None
+            if dry_run_notifications is None:
+                dry_run = not (bot_token and chat_id)
+            else:
+                dry_run = dry_run_notifications
+            self.notifier = TelegramNotifier(
+                bot_token=bot_token,
+                chat_id=chat_id or None,
+                message_thread_id=thread_id,
+                dry_run=dry_run,
+            )
+
+    def close(self) -> None:
+        """Close underlying state store connection if open."""
+        if self.state_store is not None:
+            self.state_store.close()
+
+    def run(
+        self,
+        force_alert: bool = False,
+        run_backtest: bool = False,
+    ) -> Dict[str, Any]:
+        """Execute one end-to-end market + news + forecast + alert cycle."""
+        market_df = self.market_processor.fetch_and_prepare_data()
+        if market_df.empty:
+            raise RuntimeError("Market data frame is empty; cannot generate forecast.")
+
+        latest_row = market_df.iloc[-1]
+        market_date = str(market_df.index[-1].date()) if hasattr(market_df.index[-1], "date") else str(market_df.index[-1])
+        spot_price = float(latest_row["close"])
+        vol_metric: Optional[float] = None
+        for col in ("vol_ratio_5_20", "vol_zscore", "realized_vol_20d"):
+            if col in market_df.columns and latest_row[col] == latest_row[col]:
+                vol_metric = float(latest_row[col])
+                break
+
+        # Fetch and score oil news
+        raw_headlines = self.news_ingestor.fetch_all()
+        scored_catalysts: List[HeadlineCatalyst] = self.news_scorer.score_batch(raw_headlines)
+        if self.state_store is not None and scored_catalysts:
+            self.state_store.upsert_catalysts(scored_catalysts)
+
+        all_catalysts: List[HeadlineCatalyst]
+        if self.state_store is not None:
+            all_catalysts = self.state_store.get_recent_catalysts(limit=200)
+        else:
+            all_catalysts = scored_catalysts
+
+        # Fit & predict multi-horizon oil forecasts
+        forecasts: Dict[int, OilForecast] = self.forecaster.fit_predict(
+            market_df,
+            news_catalysts=all_catalysts,
+        )
+
+        # Retrieve historical regime analogs
+        regime_context: RegimeContext = self.regime_retriever.retrieve(
+            market_df,
+            catalysts=all_catalysts,
+            horizons=self.config.horizons,
+        )
+
+        # Optional purged walk-forward backtest
+        backtest_summary: Optional[Dict[str, Any]] = None
+        if run_backtest:
+            bt_res = self.backtester.run(market_df)
+            backtest_summary = bt_res.to_dict()
+
+        # Evaluate alert policy
+        last_delivered = self.state_store.last_delivered_run() if self.state_store is not None else None
+        primary_horizon = self.config.horizons[0] if self.config.horizons else 5
+        primary_fc = forecasts.get(primary_horizon) or next(iter(forecasts.values()))
+
+        current_run_payload = {
+            "market_date": market_date,
+            "current_price": spot_price,
+            "p_up": primary_fc.p_up,
+            "vol_ratio_5_20": vol_metric,
+            "forecasts": {str(h): fc.to_dict() for h, fc in forecasts.items()},
+        }
+        decision: AlertDecision = self.alert_policy.evaluate(
+            current_run=current_run_payload,
+            last_delivered_run=last_delivered,
+            catalysts=scored_catalysts,
+            force_alert=force_alert,
+        )
+
+        delivery_result: Optional[Dict[str, Any]] = None
+        delivered = False
+        if decision.should_alert:
+            ordered_forecasts = [forecasts[h] for h in sorted(forecasts.keys())]
+            message_text = format_alert_message(
+                spot_price=spot_price,
+                forecasts=ordered_forecasts,
+                catalysts=scored_catalysts,
+                analogs=regime_context.market_analogs,
+                reasons=decision.reasons,
+                as_of=market_date,
+            )
+            delivery_result = self.notifier.send_message(message_text)
+            delivered = bool(delivery_result.get("ok", False)) and not bool(delivery_result.get("dry_run", False))
+
+        run_id: Optional[int] = None
+        if self.state_store is not None:
+            run_id = self.state_store.save_run(
+                market_date=market_date,
+                current_price=spot_price,
+                forecasts=forecasts,
+                delivered=delivered,
+                alert_reasons=decision.reasons,
+                metadata={"vol_ratio_5_20": vol_metric},
+            )
+
+        return {
+            "run_id": run_id,
+            "market_date": market_date,
+            "spot_price": spot_price,
+            "forecasts": {str(h): fc.to_dict() for h, fc in forecasts.items()},
+            "scored_headlines_count": len(scored_catalysts),
+            "market_analogs_count": len(regime_context.market_analogs),
+            "alert_decision": {
+                "should_alert": decision.should_alert,
+                "reasons": decision.reasons,
+                "delivered": delivered,
+            },
+            "delivery_result": delivery_result,
+            "backtest": backtest_summary,
+        }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser."""
+    parser = argparse.ArgumentParser(description="Run the Oil Quant RAG Engine.")
+    parser.add_argument("--backtest", action="store_true", help="Run purged walk-forward backtest.")
+    parser.add_argument("--force-alert", action="store_true", help="Force Telegram alert delivery.")
+    parser.add_argument("--no-state", action="store_true", help="Disable SQLite state persistence.")
+    parser.add_argument("--db-path", type=str, default=None, help="Override SQLite DB path.")
+    parser.add_argument("--lookback", type=str, default=None, help="Override market data lookback period (e.g., 5y, 2y).")
+    parser.add_argument("--dry-run", action="store_true", help="Do not send live Telegram messages.")
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """CLI entrypoint."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    args = build_parser().parse_args(argv)
+
+    cfg_kwargs: Dict[str, Any] = {}
+    if args.db_path:
+        cfg_kwargs["db_path"] = args.db_path
+    if args.lookback:
+        cfg_kwargs["lookback_period"] = args.lookback
+    config = EngineConfig(**cfg_kwargs)
+
+    orchestrator = OilQuantOrchestrator(
+        config=config,
+        use_state=not args.no_state,
+        dry_run_notifications=True if args.dry_run else None,
+    )
+    try:
+        result = orchestrator.run(
+            force_alert=args.force_alert,
+            run_backtest=args.backtest,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+    finally:
+        orchestrator.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
