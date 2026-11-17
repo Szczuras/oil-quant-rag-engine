@@ -51,9 +51,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data
-          key: oil-engine-state-pl-${{ github.run_id }}
+          key: oil-engine-state-pl-v2-${{ github.run_id }}
           restore-keys: |
-            oil-engine-state-pl-
+            oil-engine-state-pl-v2-
 
       - name: Run Oil Quant RAG Engine
         env:

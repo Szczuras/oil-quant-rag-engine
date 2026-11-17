@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 import requests
@@ -14,6 +15,7 @@ logger = logging.getLogger("oil_quant.notifier")
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
 TELEGRAM_MAX_MESSAGE_LENGTH = 4096
+TELEGRAM_MAX_CAPTION_LENGTH = 1024
 
 # Telegram MarkdownV2 reserved characters: _ * [ ] ( ) ~ ` > # + - = | { } . !
 _MD_V2_ESCAPE_RE = re.compile(r"([_*\[\]()~`>#+\-=|{}.!\\])")
@@ -29,7 +31,7 @@ def escape_markdown(text: Any, version: int = 2) -> str:
 
 
 class TelegramNotifier:
-    """Sends formatted alerts to Telegram private DMs, Groups, or Supergroup Topics."""
+    """Sends formatted alerts and forecast charts to Telegram DMs, Groups, or Supergroup Topics."""
 
     def __init__(
         self,
@@ -74,7 +76,12 @@ class TelegramNotifier:
             return None
         return int(s)
 
-    def build_payload(self, text: str, disable_web_page_preview: bool = True) -> Dict[str, Any]:
+    def build_payload(
+        self,
+        text: str,
+        disable_web_page_preview: bool = True,
+        disable_notification: bool = False,
+    ) -> Dict[str, Any]:
         """Construct the Telegram sendMessage JSON payload."""
         if self.chat_id is None:
             raise ValueError("chat_id must be provided to build Telegram payload")
@@ -83,6 +90,7 @@ class TelegramNotifier:
             "chat_id": self.chat_id,
             "text": text[:TELEGRAM_MAX_MESSAGE_LENGTH],
             "disable_web_page_preview": disable_web_page_preview,
+            "disable_notification": bool(disable_notification),
         }
         if self.parse_mode:
             payload["parse_mode"] = self.parse_mode
@@ -90,16 +98,26 @@ class TelegramNotifier:
             payload["message_thread_id"] = self.message_thread_id
         return payload
 
-    def send_message(self, text: str, disable_web_page_preview: bool = True) -> Dict[str, Any]:
+    def send_message(
+        self,
+        text: str,
+        disable_web_page_preview: bool = True,
+        disable_notification: bool = False,
+    ) -> Dict[str, Any]:
         """Send a message via Telegram Bot API, or log and return payload in dry-run mode."""
         if self.dry_run:
             payload = (
-                self.build_payload(text, disable_web_page_preview=disable_web_page_preview)
+                self.build_payload(
+                    text,
+                    disable_web_page_preview=disable_web_page_preview,
+                    disable_notification=disable_notification,
+                )
                 if self.chat_id is not None
                 else {
                     "chat_id": None,
                     "text": text[:TELEGRAM_MAX_MESSAGE_LENGTH],
                     "parse_mode": self.parse_mode,
+                    "disable_notification": bool(disable_notification),
                     **({"message_thread_id": self.message_thread_id} if self.message_thread_id is not None else {}),
                 }
             )
@@ -111,7 +129,11 @@ class TelegramNotifier:
         if self.chat_id is None:
             raise ValueError("chat_id is required when dry_run=False")
 
-        payload = self.build_payload(text, disable_web_page_preview=disable_web_page_preview)
+        payload = self.build_payload(
+            text,
+            disable_web_page_preview=disable_web_page_preview,
+            disable_notification=disable_notification,
+        )
         url = f"{TELEGRAM_API_BASE}/bot{self.bot_token}/sendMessage"
         resp = self._session.post(url, json=payload, timeout=self.timeout)
         if not resp.ok:
@@ -124,6 +146,64 @@ class TelegramNotifier:
                 resp = self._session.post(url, json=fallback_payload, timeout=self.timeout)
                 if not resp.ok:
                     logger.error("Telegram plain-text fallback error %s: %s", resp.status_code, getattr(resp, "text", ""))
+        resp.raise_for_status()
+        return resp.json()
+
+    def send_photo(
+        self,
+        photo_path: Union[str, Path],
+        caption: Optional[str] = None,
+        disable_notification: bool = False,
+    ) -> Dict[str, Any]:
+        """Send a chart/photo via Telegram sendPhoto API, or return payload in dry-run mode."""
+        photo_file = Path(photo_path)
+        data: Dict[str, Any] = {
+            "chat_id": self.chat_id,
+            "disable_notification": bool(disable_notification),
+        }
+        if caption:
+            data["caption"] = caption[:TELEGRAM_MAX_CAPTION_LENGTH]
+            if self.parse_mode:
+                data["parse_mode"] = self.parse_mode
+        if self.message_thread_id is not None:
+            data["message_thread_id"] = self.message_thread_id
+
+        if self.dry_run:
+            dry_payload = {**data, "photo": str(photo_file)}
+            logger.info("[DRY-RUN] Telegram sendPhoto payload: %s", dry_payload)
+            return {"ok": True, "dry_run": True, "payload": dry_payload}
+
+        if not self.bot_token:
+            raise ValueError("bot_token is required when dry_run=False")
+        if self.chat_id is None:
+            raise ValueError("chat_id is required when dry_run=False")
+        if not photo_file.exists():
+            raise FileNotFoundError(f"Photo file does not exist: {photo_file}")
+
+        url = f"{TELEGRAM_API_BASE}/bot{self.bot_token}/sendPhoto"
+        with photo_file.open("rb") as fh:
+            resp = self._session.post(
+                url,
+                data=data,
+                files={"photo": (photo_file.name, fh, "image/png")},
+                timeout=self.timeout,
+            )
+
+        if not resp.ok:
+            body_text = getattr(resp, "text", "")
+            logger.error("Telegram sendPhoto error %s: %s", resp.status_code, body_text)
+            if resp.status_code == 400 and "parse_mode" in data and "can't parse entities" in body_text.lower():
+                logger.warning("Retrying Telegram sendPhoto without parse_mode due to entity parse error.")
+                fallback_data = dict(data)
+                fallback_data.pop("parse_mode", None)
+                with photo_file.open("rb") as fh:
+                    resp = self._session.post(
+                        url,
+                        data=fallback_data,
+                        files={"photo": (photo_file.name, fh, "image/png")},
+                        timeout=self.timeout,
+                    )
+
         resp.raise_for_status()
         return resp.json()
 
@@ -188,7 +268,6 @@ class AlertPolicy:
             return float(val)
         forecasts = AlertPolicy._get_attr(run, "forecasts")
         if isinstance(forecasts, dict) and forecasts:
-            # Prefer 5d horizon if available, else first horizon
             fc = forecasts.get("5") or forecasts.get(5) or next(iter(forecasts.values()))
             p_up = AlertPolicy._get_attr(fc, "p_up")
             if p_up is not None:
@@ -320,17 +399,33 @@ def _human_reason(reason: str) -> str:
     return reason
 
 
-def _extract_clean_headline(text: str, max_len: int = 160) -> str:
+def _extract_clean_headline(text: str) -> str:
     """Return the article title (before ' — ') cleanly without mid-sentence truncation."""
-    title = text.split(" — ", 1)[0].strip()
-    if len(title) <= max_len:
-        return title
-    return title[: max_len - 3].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+    return text.split(" — ", 1)[0].strip()
 
 
 def _clean_reason_text(reason: str) -> str:
     """Strip internal diagnostic prefixes from user-facing explanation text."""
     return re.sub(r"^\[[^\]]+\]\s*", "", reason).strip()
+
+
+def _conviction_badge(p_up: float) -> str:
+    """Return a Polish conviction badge based on directional probability distance from 50%."""
+    strength = max(p_up, 1.0 - p_up)
+    if strength >= 0.65:
+        return "Wysoka"
+    if strength >= 0.56:
+        return "Umiarkowana"
+    return "Niska"
+
+
+def _overall_outlook_label(p_up: float) -> str:
+    """Return a Polish directional outlook string with emoji and probability."""
+    if p_up >= 0.53:
+        return f"🟢 Wzrostowy ({p_up:.0%} szans na wzrost)"
+    if p_up <= 0.47:
+        return f"🔴 Spadkowy ({(1.0 - p_up):.0%} szans na spadek)"
+    return f"🟡 Neutralny ({p_up:.0%} szans na wzrost)"
 
 
 def format_alert_message(
@@ -340,29 +435,48 @@ def format_alert_message(
     analogs: Sequence[Any] = (),
     reasons: Sequence[str] = (),
     as_of: Optional[str] = None,
+    market_snapshot: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Format an oil price briefing into plain, non-technical Polish Telegram MarkdownV2."""
+    """Format an institutional-style Polish oil briefing into Telegram MarkdownV2."""
     esc = escape_markdown
-
-    headline_outlook = "Brak wyraźnego kierunku"
-    if forecasts:
-        first_fc = forecasts[0]
-        p_up = float(first_fc["p_up"] if isinstance(first_fc, dict) else first_fc.p_up)
-        if p_up >= 0.58:
-            headline_outlook = f"📈 Prawdopodobny wzrost (szansa {p_up:.0%})"
-        elif p_up <= 0.42:
-            headline_outlook = f"📉 Prawdopodobny spadek (szansa {(1.0 - p_up):.0%})"
-        else:
-            headline_outlook = f"⚖️ Ruch boczny / mieszany ({p_up:.0%} szans na wzrost)"
 
     date_part = f" \\({esc(as_of)}\\)" if as_of else ""
     lines: List[str] = [
-        f"🛢️ *Prognoza Cen Ropy*{date_part}",
+        f"🛢️ *Raport Rynku Ropy \\(WTI\\)*{date_part}",
         "",
-        f"Aktualna cena ropy \\(WTI\\): *{esc(f'${spot_price:.2f}')}* / baryłkę",
-        f"Ogólna prognoza: *{esc(headline_outlook)}*",
     ]
 
+    # Executive Snapshot: WTI price + 1d/5d changes + Brent price
+    if isinstance(market_snapshot, dict) and market_snapshot:
+        ret_1d = float(market_snapshot.get("ret_1d_pct", 0.0) or 0.0)
+        ret_5d = float(market_snapshot.get("ret_5d_pct", 0.0) or 0.0)
+        chg_str = f"1d: {ret_1d:+.1f}%, 5d: {ret_5d:+.1f}%"
+        lines.append(
+            f"💵 Cena WTI: *{esc(f'${spot_price:.2f}')}* / bbl \\({esc(chg_str)}\\)"
+        )
+        brent_px = market_snapshot.get("brent_price")
+        if brent_px is not None and float(brent_px) > 0:
+            brent_val = float(brent_px)
+            spread_val = float(market_snapshot.get("wti_brent_spread", spot_price - brent_val) or 0.0)
+            lines.append(
+                f"🌍 Cena Brent: *{esc(f'${brent_val:.2f}')}* / bbl "
+                f"\\(spread WTI\\-Brent: {esc(f'${spread_val:+.2f}')}\\)"
+            )
+    else:
+        lines.append(f"💵 Cena WTI: *{esc(f'${spot_price:.2f}')}* / baryłkę")
+
+    if forecasts:
+        first_fc = forecasts[0]
+        primary_p_up = float(first_fc["p_up"] if isinstance(first_fc, dict) else first_fc.p_up)
+        outlook_str = _overall_outlook_label(primary_p_up)
+        conviction_str = _conviction_badge(primary_p_up)
+        lines.append(
+            f"🧭 Kierunek: *{esc(outlook_str)}* \\| Pewność: *{esc(conviction_str)}*"
+        )
+    else:
+        lines.append(f"🧭 Kierunek: *{esc('🟡 Neutralny')}* \\| Pewność: *{esc('Niska')}*")
+
+    # Price Forecast section
     if forecasts:
         lines.append("")
         lines.append("📊 *Prognoza Cenowa*")
@@ -376,33 +490,54 @@ def format_alert_message(
                 chance_str = f"{p_up:.0%} szans na wzrost"
             else:
                 chance_str = f"{(1.0 - p_up):.0%} szans na spadek"
+
+            pct_move = ((p50 - spot_price) / spot_price * 100.0) if spot_price > 0 else 0.0
+            move_str = f"{pct_move:+.1f}%"
+
             lines.append(f"• *{_human_horizon(h)}* — {esc(chance_str)}")
-            lines.append(f"  Oczekiwana cena: *{esc(f'${p50:.2f}')}*")
+            lines.append(
+                f"  Oczekiwana cena: *{esc(f'${p50:.2f}')}* \\({esc(move_str)}\\)"
+            )
             lines.append(f"  Prawdopodobny przedział: {esc(f'${p10:.2f} – ${p90:.2f}')}")
 
+    # Key Catalysts & News section
     non_noise = [
         c for c in catalysts
         if str(c["catalyst"] if isinstance(c, dict) else c.catalyst).lower() != "noise"
     ]
     if non_noise:
         lines.append("")
-        lines.append("📰 *Najważniejsze newsy wpływające na ropę*")
+        lines.append("📰 *Główne Czynniki i Newsy*")
         for c in non_noise[:3]:
             raw_cat = str(c["catalyst"] if isinstance(c, dict) else c.catalyst).lower()
             raw_impact = str(c["oil_impact"] if isinstance(c, dict) else c.oil_impact).lower()
             source = str(c.get("source", "") if isinstance(c, dict) else getattr(c, "source", ""))
             text = str(c["text"] if isinstance(c, dict) else c.text)
-            reason = _clean_reason_text(
+            clean_reason = _clean_reason_text(
                 str(c.get("reason", "") if isinstance(c, dict) else getattr(c, "reason", ""))
             )
             cat_label = _CATALYST_LABELS.get(raw_cat, raw_cat.replace("_", " ").title())
             impact_label = _IMPACT_LABELS.get(raw_impact, raw_impact.title())
-            headline = _extract_clean_headline(text)
             src_part = f" · {esc(source)}" if source else ""
+
+            if " — " in clean_reason:
+                pl_title, pl_explanation = clean_reason.split(" — ", 1)
+                title_to_show = pl_title.strip()
+                explanation_to_show = pl_explanation.strip()
+            else:
+                title_to_show = _extract_clean_headline(text)
+                explanation_to_show = clean_reason
+
             lines.append(f"• {esc(impact_label)} \\(*{esc(cat_label)}*{src_part}\\)")
-            lines.append(f"  {esc(headline)}")
-            if reason:
-                lines.append(f"  _{esc(reason)}_")
+            if title_to_show:
+                lines.append(f"  *{esc(title_to_show)}*")
+            if explanation_to_show:
+                lines.append(f"  _{esc(explanation_to_show)}_")
+
+    # Market Calendar section
+    lines.append("")
+    lines.append("📅 *Kalendarz Rynkowy*")
+    lines.append(f"• {esc('Raport zapasów EIA (USA): środa 16:30 czasu polskiego')}")
 
     if reasons:
         human_reasons = [_human_reason(r) for r in reasons]

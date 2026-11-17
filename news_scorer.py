@@ -27,14 +27,16 @@ _GEMINI_ENDPOINT = (
 )
 
 _SYSTEM_PROMPT = (
-    "You are an energy market analyst explaining oil news in plain Polish. "
+    "You are an energy market analyst explaining oil news in plain Polish for non-technical readers. "
     "Classify the given headline for its impact on WTI crude oil (CL=F) over the next 5-10 trading days. "
     "Return ONLY valid JSON with keys: catalyst, oil_impact, confidence, horizon, reason. "
     "Allowed catalyst values: supply_cut, supply_glut, geopolitical, demand_macro, eia_inventory, usd_rates, noise. "
     "Allowed oil_impact values: bullish, bearish, neutral. "
     "confidence must be a float between 0.0 and 1.0. "
     "horizon must be an integer (5 or 10). "
-    "reason must be 1 complete, natural sentence IN POLISH summarizing what happened and why it pushes oil prices up, down, or neither."
+    "reason MUST be written in Polish and strictly formatted as: "
+    "\"<Krótki polski tytuł newsa> — <1 pełne zdanie po polsku wyjaśniające dlaczego to pcha ceny ropy w górę lub w dół>\". "
+    "Never leave sentences unfinished or in English."
 )
 
 # Deterministic keyword rules: (catalyst, impact, confidence, horizon, keywords, reason)
@@ -53,7 +55,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "larger-than-expected draw",
             "cushing draw",
         ),
-        "Spadek zapasów ropy wskazuje na większy popyt lub mniejszą podaż w krótkim terminie.",
+        "Spadek zapasów ropy w USA — Mniejsze zapasy surowca oznaczają wyższy popyt lub niższą podaż w krótkim terminie, co pcha ceny ropy w górę.",
     ),
     (
         "eia_inventory",
@@ -69,7 +71,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "larger-than-expected build",
             "cushing build",
         ),
-        "Wzrost zapasów ropy oznacza większą dostępność surowca i presję na spadek cen.",
+        "Wzrost zapasów ropy w USA — Rosnące stany magazynowe oznaczają większą dostępność surowca na rynku i wywierają presję na spadek cen ropy.",
     ),
     (
         "supply_cut",
@@ -86,7 +88,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "voluntary cut",
             "curb output",
         ),
-        "Ograniczenie wydobycia zmniejsza globalną podaż ropy, co wspiera wzrost cen.",
+        "Ograniczenie wydobycia ropy przez producentów — Cięcia produkcji zmniejszają globalną podaż surowca, co wspiera wzrost cen ropy.",
     ),
     (
         "supply_glut",
@@ -104,7 +106,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "surplus",
             "unwind cuts",
         ),
-        "Wzrost produkcji lub prognozy nadpodaży wywierają presję spadkową na ceny ropy.",
+        "Wzrost produkcji i ryzyko nadpodaży ropy — Zwiększenie wydobycia prowadzi do nadwyżki surowca na rynku, co pcha ceny ropy w dół.",
     ),
     (
         "geopolitical",
@@ -123,7 +125,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "tanker attack",
             "blockade",
         ),
-        "Napięcia geopolityczne zwiększają ryzyko zakłóceń w transporcie i dostawach ropy.",
+        "Napięcia geopolityczne i ryzyko dla dostaw — Zaostrzenie sytuacji w kluczowych regionach wydobycia zwiększa ryzyko zakłóceń w transporcie i podbija ceny ropy.",
     ),
     (
         "geopolitical",
@@ -137,7 +139,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "sanctions relief",
             "de-escalation",
         ),
-        "Deeskalacja napięć geopolitycznych zmniejsza premię za ryzyko w cenach ropy.",
+        "Złagodzenie napięć geopolitycznych — Deeskalacja konfliktów zmniejsza obawy o ciągłość dostaw i obniża premię za ryzyko w cenach ropy.",
     ),
     (
         "usd_rates",
@@ -152,7 +154,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "hotter inflation",
             "treasury yields jump",
         ),
-        "Silniejszy dolar i wyższe stopy procentowe zazwyczaj obniżają ceny ropy.",
+        "Umocnienie dolara i wyższe stopy procentowe — Silniejszy dolar powoduje, że ropa wyceniana w USD staje się droższa dla kupujących z innych stref walutowych, co obniża ceny ropy.",
     ),
     (
         "usd_rates",
@@ -166,7 +168,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "weaker dollar",
             "yields fall",
         ),
-        "Słabszy dolar i oczekiwania na obniżki stóp sprzyjają wzrostom cen surowców.",
+        "Osłabienie dolara i perspektywa niższych stóp — Tańszy dolar oraz łagodniejsza polityka pieniężna ułatwiają finansowanie zakupów surowców i wspierają wzrost cen ropy.",
     ),
     (
         "demand_macro",
@@ -182,7 +184,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "travel demand",
             "jet fuel demand",
         ),
-        "Silniejszy popyt gospodarczy i zapotrzebowanie na paliwa wspierają ceny ropy.",
+        "Ożywienie globalnego popytu na paliwa — Lepsze dane gospodarcze i większy przerób w rafineriach oznaczają wyższe zużycie energii, co pcha ceny ropy w górę.",
     ),
     (
         "demand_macro",
@@ -197,7 +199,7 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
             "pmi contraction",
             "economic contraction",
         ),
-        "Spowolnienie gospodarcze sygnalizuje słabszy popyt na ropę w kolejnych tygodniach.",
+        "Obawy o spowolnienie gospodarcze i popyt — Sygnały hamowania gospodarki zapowiadają mniejsze zapotrzebowanie na paliwa w kolejnych tygodniach, co obniża ceny ropy.",
     ),
 ]
 
@@ -364,7 +366,10 @@ class OilNewsCatalystScorer:
         if horizon <= 0:
             horizon = default_horizon
 
-        reason = str(parsed.get("reason", "")).strip() or "Classified via Gemini."
+        reason = (
+            str(parsed.get("reason", "")).strip()
+            or "Wiadomość z rynku ropy — Analiza nie wykazała jednoznacznego wpływu na krótkoterminowy kierunek cen."
+        )
 
         return HeadlineCatalyst(
             source=source,
@@ -411,7 +416,7 @@ class OilNewsCatalystScorer:
                 oil_impact="neutral",
                 confidence=0.45,
                 horizon=5,
-                reason="[keyword-fallback] Wzmianka o danych o zapasach ropy bez wyraźnego kierunku cenowego.",
+                reason="[keyword-fallback] Dane o zapasach ropy w USA — Wzmianka o stanach magazynowych ropy bez jednoznacznego impulsu dla kierunku cen.",
             )
         if any(tok in lower for tok in ("opec", "brent", "wti", "crude oil")):
             return HeadlineCatalyst(
@@ -423,7 +428,7 @@ class OilNewsCatalystScorer:
                 oil_impact="neutral",
                 confidence=0.35,
                 horizon=5,
-                reason="[keyword-fallback] Ogólna informacja o rynku ropy bez silnego impulsu kierunkowego.",
+                reason="[keyword-fallback] Sytuacja na rynku ropy — Ogólna informacja z sektora energetycznego bez wyraźnego wpływu na ceny ropy.",
             )
 
         return HeadlineCatalyst(
@@ -435,7 +440,7 @@ class OilNewsCatalystScorer:
             oil_impact="neutral",
             confidence=0.25,
             horizon=self.config.horizons[0] if self.config.horizons else 5,
-            reason="[keyword-fallback] Brak istotnego impulsu dla cen ropy.",
+            reason="[keyword-fallback] Wiadomość rynkowa bez wpływu na ropę — Brak czynników zmieniających krótkoterminowy bilans popytu i podaży ropy.",
         )
 
     @staticmethod

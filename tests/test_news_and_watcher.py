@@ -164,20 +164,24 @@ def test_news_scorer_fallback_on_error_and_no_api_key(monkeypatch: pytest.Monkey
     assert res_err.catalyst == "geopolitical"
     assert res_err.oil_impact == "bullish"
     assert "[keyword-fallback]" in res_err.reason
+    assert " — " in res_err.reason
 
-    # Deterministic keyword fallback when no API key is configured
+    # Deterministic keyword fallback when no API key is configured returns full Polish title + explanation
     scorer_no_key = OilNewsCatalystScorer(config=EngineConfig(gemini_api_key=None))
     draw = scorer_no_key.score_headline("EIA", "Larger-than-expected crude draw", "2025-05-15T14:30:00Z")
     assert draw.catalyst == "eia_inventory"
     assert draw.oil_impact == "bullish"
+    assert "Spadek zapasów ropy w USA — " in draw.reason
 
     glut = scorer_no_key.score_headline("OilPrice", "OPEC output hike fuels oversupply", "2025-05-15T14:30:00Z")
     assert glut.catalyst == "supply_glut"
     assert glut.oil_impact == "bearish"
+    assert " — " in glut.reason
 
     noise = scorer_no_key.score_headline("News", "Local weather forecast sunny", "2025-05-15T14:30:00Z")
     assert noise.catalyst == "noise"
     assert noise.oil_impact == "neutral"
+    assert " — " in noise.reason
 
 
 def test_watcher_dedup_spike_detection_and_github_dispatch(tmp_path: Path) -> None:

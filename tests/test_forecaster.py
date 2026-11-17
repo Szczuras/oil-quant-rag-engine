@@ -233,3 +233,133 @@ def test_prepare_features_survives_missing_secondary_ticker() -> None:
     assert (df["dxy_ret_1d"] == 0.0).all()
     assert (df["dxy_ret_5d"] == 0.0).all()
     assert (df["dxy_ret_20d"] == 0.0).all()
+
+
+def test_latest_market_snapshot() -> None:
+    proc = OilMarketDataProcessor()
+    df = proc.prepare_features(_make_synthetic_asset_frames(n_days=120, seed=41))
+    snap = proc.latest_market_snapshot(df)
+
+    expected_keys = {
+        "spot_price",
+        "ret_1d_pct",
+        "ret_5d_pct",
+        "brent_price",
+        "wti_brent_spread",
+        "dxy_ret_5d_pct",
+        "realized_vol_20d",
+        "vol_ratio_5_20",
+    }
+    assert set(snap.keys()) == expected_keys
+    last = df.iloc[-1]
+    assert snap["spot_price"] == pytest.approx(float(last["close"]))
+    assert snap["wti_brent_spread"] == pytest.approx(float(last["wti_brent_spread"]))
+    assert snap["brent_price"] == pytest.approx(float(last["close"] - last["wti_brent_spread"]))
+    assert snap["ret_1d_pct"] == pytest.approx(float(last["ret_1d"] * 100.0))
+    assert snap["ret_5d_pct"] == pytest.approx(float(last["ret_5d"] * 100.0))
+    assert snap["dxy_ret_5d_pct"] == pytest.approx(float(last["dxy_ret_5d"] * 100.0))
+
+    empty_snap = OilMarketDataProcessor.latest_market_snapshot(pd.DataFrame())
+    assert set(empty_snap.keys()) == expected_keys
+    assert empty_snap["spot_price"] == 0.0
+
+
+def test_forecaster_directional_coherence_between_p_up_and_p50_price() -> None:
+    proc = OilMarketDataProcessor()
+    df = proc.prepare_features(_make_synthetic_asset_frames(n_days=140, seed=52))
+    cfg = EngineConfig(horizons=(5,))
+    fc = OilQuantForecaster(config=cfg, model_backend="numpy")
+    fc.fit(df)
+
+    class _MockClf:
+        def __init__(self, prob: float) -> None:
+            self.prob = prob
+
+        def predict_proba(self, X: np.ndarray) -> np.ndarray:
+            return np.column_stack([np.full(len(X), 1.0 - self.prob), np.full(len(X), self.prob)])
+
+    class _MockReg:
+        def __init__(self, val: float) -> None:
+            self.val = val
+
+        def predict(self, X: np.ndarray) -> np.ndarray:
+            return np.full(len(X), self.val, dtype=float)
+
+    spot = 75.0
+
+    # Case 1: Bearish probability (p_up = 0.35 < 0.48), but raw P50 is positive (+0.008)
+    fc._classifiers[5] = _MockClf(0.35)
+    fc._quantile_models[5] = {
+        0.10: _MockReg(-0.04),
+        0.50: _MockReg(0.008),
+        0.90: _MockReg(0.05),
+    }
+    bear_out = fc.predict_horizon(df, horizon_days=5, current_price=spot)
+    assert bear_out.p_up == pytest.approx(0.35)
+    assert bear_out.p50_ret <= 0.0
+    assert bear_out.p50_price <= spot
+    assert bear_out.p10_ret <= bear_out.p50_ret <= bear_out.p90_ret
+    assert bear_out.p10_price <= bear_out.p50_price <= bear_out.p90_price
+
+    # Case 2: Bullish probability (p_up = 0.68 > 0.52), but raw P50 is negative (-0.009)
+    fc._classifiers[5] = _MockClf(0.68)
+    fc._quantile_models[5] = {
+        0.10: _MockReg(-0.04),
+        0.50: _MockReg(-0.009),
+        0.90: _MockReg(0.05),
+    }
+    bull_out = fc.predict_horizon(df, horizon_days=5, current_price=spot)
+    assert bull_out.p_up == pytest.approx(0.68)
+    assert bull_out.p50_ret >= 0.0
+    assert bull_out.p50_price >= spot
+    assert bull_out.p10_ret <= bull_out.p50_ret <= bull_out.p90_ret
+    assert bull_out.p10_price <= bull_out.p50_price <= bull_out.p90_price
+
+
+def test_forecaster_cold_start_live_news_catalyst_tilt() -> None:
+    proc = OilMarketDataProcessor()
+    df = proc.prepare_features(_make_synthetic_asset_frames(n_days=140, seed=63))
+    cfg = EngineConfig(horizons=(5, 10))
+    fc = OilQuantForecaster(config=cfg, model_backend="numpy", min_news_days=5)
+
+    # Fit in cold-start mode (only 1 day of news < min_news_days=5 -> _use_news_in_model is False)
+    latest_ts = df.index[-1].strftime("%Y-%m-%dT14:00:00Z")
+    bull_cat = [
+        HeadlineCatalyst(
+            source="OPEC",
+            text="OPEC+ announces surprise 1.5M bpd supply cut",
+            published_ts=latest_ts,
+            headline_hash="h_bull",
+            catalyst="supply_cut",
+            oil_impact="bullish",
+            confidence=0.92,
+            horizon=5,
+            reason="Cięcie wydobycia OPEC+ — zmniejsza globalną podaż ropy.",
+        )
+    ]
+    bear_cat = [
+        HeadlineCatalyst(
+            source="EIA",
+            text="Massive US crude inventory build of 9M barrels",
+            published_ts=latest_ts,
+            headline_hash="h_bear",
+            catalyst="eia_inventory",
+            oil_impact="bearish",
+            confidence=0.92,
+            horizon=5,
+            reason="Wzrost zapasów EIA — sygnalizuje nadpodaż ropy w USA.",
+        )
+    ]
+
+    fc.fit(df, news_catalysts=bull_cat)
+    assert fc._use_news_in_model is False
+
+    base_preds = fc.predict(df, news_catalysts=None)
+    bull_preds = fc.predict(df, news_catalysts=bull_cat)
+    bear_preds = fc.predict(df, news_catalysts=bear_cat)
+
+    for h in (5, 10):
+        assert bull_preds[h].p_up > base_preds[h].p_up > bear_preds[h].p_up
+        assert bull_preds[h].p50_price >= base_preds[h].p50_price >= bear_preds[h].p50_price
+        assert bull_preds[h].p90_ret > base_preds[h].p90_ret > bear_preds[h].p90_ret
+

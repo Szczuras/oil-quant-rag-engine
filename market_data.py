@@ -269,3 +269,60 @@ class OilMarketDataProcessor:
         rs = avg_gain / avg_loss.replace(0.0, np.nan)
         rsi = 100.0 - (100.0 / (1.0 + rs))
         return rsi.fillna(50.0)
+
+    @staticmethod
+    def latest_market_snapshot(df: pd.DataFrame) -> dict[str, float]:
+        """Return clean summary statistics from the latest row of a prepared market DataFrame."""
+        default_keys = (
+            "spot_price",
+            "ret_1d_pct",
+            "ret_5d_pct",
+            "brent_price",
+            "wti_brent_spread",
+            "dxy_ret_5d_pct",
+            "realized_vol_20d",
+            "vol_ratio_5_20",
+        )
+        if df is None or df.empty:
+            return {k: 0.0 for k in default_keys}
+
+        last = df.iloc[-1]
+
+        def _val(col: str, default: float = 0.0) -> float:
+            if col not in df.columns:
+                return default
+            v = float(last[col])
+            return v if np.isfinite(v) else default
+
+        spot_price = _val("close", 0.0)
+        wti_brent_spread = _val("wti_brent_spread", 0.0)
+        brent_price = float(spot_price - wti_brent_spread)
+
+        if "ret_1d" in df.columns:
+            ret_1d_pct = _val("ret_1d", 0.0) * 100.0
+        elif "close" in df.columns and len(df) >= 2 and float(df["close"].iloc[-2]) > 0:
+            ret_1d_pct = (spot_price / float(df["close"].iloc[-2]) - 1.0) * 100.0
+        else:
+            ret_1d_pct = 0.0
+
+        if "ret_5d" in df.columns:
+            ret_5d_pct = _val("ret_5d", 0.0) * 100.0
+        elif "close" in df.columns and len(df) >= 6 and float(df["close"].iloc[-6]) > 0:
+            ret_5d_pct = (spot_price / float(df["close"].iloc[-6]) - 1.0) * 100.0
+        else:
+            ret_5d_pct = 0.0
+
+        dxy_ret_5d_pct = _val("dxy_ret_5d", 0.0) * 100.0
+        realized_vol_20d = _val("realized_vol_20d", 0.0)
+        vol_ratio_5_20 = _val("vol_ratio_5_20", 1.0)
+
+        return {
+            "spot_price": float(spot_price),
+            "ret_1d_pct": float(ret_1d_pct),
+            "ret_5d_pct": float(ret_5d_pct),
+            "brent_price": float(brent_price),
+            "wti_brent_spread": float(wti_brent_spread),
+            "dxy_ret_5d_pct": float(dxy_ret_5d_pct),
+            "realized_vol_20d": float(realized_vol_20d),
+            "vol_ratio_5_20": float(vol_ratio_5_20),
+        }

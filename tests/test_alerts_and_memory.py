@@ -17,6 +17,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from config import EngineConfig, HeadlineCatalyst, compute_headline_hash
+from chart_generator import generate_forecast_chart
+import chart_generator
 from forecaster import OilForecast, OilQuantForecaster
 from main import OilQuantOrchestrator
 from market_data import OilMarketDataProcessor
@@ -43,6 +45,13 @@ def test_telegram_notifier_dm_group_and_supergroup_topic_payloads() -> None:
     assert p_dm["chat_id"] == 123456789
     assert "message_thread_id" not in p_dm
     assert p_dm["parse_mode"] == "MarkdownV2"
+    assert p_dm["disable_notification"] is False
+
+    # disable_notification=True support in build_payload and send_message
+    p_silent = dm.build_payload("heartbeat", disable_notification=True)
+    assert p_silent["disable_notification"] is True
+    res_silent = dm.send_message("heartbeat", disable_notification=True)
+    assert res_silent["payload"]["disable_notification"] is True
 
     # Group (negative chat_id)
     grp = TelegramNotifier(bot_token="tok", chat_id="-1009876543210", dry_run=True)
@@ -63,13 +72,90 @@ def test_telegram_notifier_dm_group_and_supergroup_topic_payloads() -> None:
         dry_run=False,
         session=session,
     )
-    res = topic.send_message("topic alert")
+    res = topic.send_message("topic alert", disable_notification=True)
     assert res["ok"] is True
     session.post.assert_called_once()
     call = session.post.call_args
     assert call.args[0] == "https://api.telegram.org/botbot123:ABC/sendMessage"
     assert call.kwargs["json"]["chat_id"] == -1009876543210
     assert call.kwargs["json"]["message_thread_id"] == 42
+    assert call.kwargs["json"]["disable_notification"] is True
+
+
+def test_telegram_notifier_send_photo(tmp_path: Path) -> None:
+    photo_file = tmp_path / "latest_forecast.png"
+    photo_file.write_bytes(b"\x89PNG\r\n\x1a\nfakepngdata")
+
+    # 1. Dry-run mode
+    dry_notifier = TelegramNotifier(
+        bot_token="tok",
+        chat_id="-1009876543210",
+        message_thread_id="19",
+        dry_run=True,
+    )
+    dry_res = dry_notifier.send_photo(photo_file, caption="Wykres WTI", disable_notification=True)
+    assert dry_res["ok"] is True
+    assert dry_res["dry_run"] is True
+    assert dry_res["payload"]["chat_id"] == -1009876543210
+    assert dry_res["payload"]["message_thread_id"] == 19
+    assert dry_res["payload"]["disable_notification"] is True
+    assert dry_res["payload"]["caption"] == "Wykres WTI"
+
+    # 2. Live sendPhoto with supergroup topic & fallback on 400 entity parse error
+    session = MagicMock(spec=requests.Session)
+    bad_resp = MagicMock()
+    bad_resp.ok = False
+    bad_resp.status_code = 400
+    bad_resp.text = '{"ok":false,"error_code":400,"description":"Bad Request: can\'t parse entities"}'
+
+    ok_resp = MagicMock()
+    ok_resp.ok = True
+    ok_resp.status_code = 200
+    ok_resp.json.return_value = {"ok": True, "result": {"message_id": 88}}
+    session.post.side_effect = [bad_resp, ok_resp]
+
+    live_notifier = TelegramNotifier(
+        bot_token="bot123:ABC",
+        chat_id="-1009876543210",
+        message_thread_id=19,
+        dry_run=False,
+        session=session,
+    )
+    live_res = live_notifier.send_photo(photo_file, caption="Wykres *WTI*", disable_notification=False)
+    assert live_res["ok"] is True
+    assert session.post.call_count == 2
+    first_call = session.post.call_args_list[0]
+    assert first_call.args[0] == "https://api.telegram.org/botbot123:ABC/sendPhoto"
+    assert first_call.kwargs["data"]["chat_id"] == -1009876543210
+    assert first_call.kwargs["data"]["message_thread_id"] == 19
+    assert first_call.kwargs["data"]["disable_notification"] is False
+    assert "parse_mode" in first_call.kwargs["data"]
+    second_call = session.post.call_args_list[1]
+    assert "parse_mode" not in second_call.kwargs["data"]
+
+
+def test_generate_forecast_chart_and_graceful_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    df = _make_market_df(n_days=60, seed=42)
+    fcs = [
+        OilForecast(5, 0.66, -0.02, 0.015, 0.05, 70.5, 73.1, 75.6),
+        OilForecast(10, 0.62, -0.03, 0.025, 0.07, 69.8, 73.8, 77.0),
+    ]
+    out_path = tmp_path / "charts" / "forecast.png"
+
+    # Empty df returns None gracefully
+    assert generate_forecast_chart(pd.DataFrame(), fcs, out_path) is None
+
+    if chart_generator._HAS_MATPLOTLIB:
+        res_path = generate_forecast_chart(df, fcs, out_path, title_date="2025-05-15")
+        assert res_path == out_path
+        assert out_path.exists()
+        assert out_path.stat().st_size > 1000
+    else:
+        assert generate_forecast_chart(df, fcs, out_path, title_date="2025-05-15") is None
+
+    # Verify graceful fallback when matplotlib is unavailable
+    monkeypatch.setattr(chart_generator, "_HAS_MATPLOTLIB", False)
+    assert generate_forecast_chart(df, fcs, tmp_path / "none.png") is None
 
 
 def test_markdown_escaping_and_alert_formatting() -> None:
@@ -77,7 +163,8 @@ def test_markdown_escaping_and_alert_formatting() -> None:
     for ch in ("=", "+", ".", "(", ")", "[", "]", "!"):
         assert f"\\{ch}" in escaped
 
-    fc = OilForecast(5, 0.65, -0.03, 0.015, 0.06, 72.75, 76.12, 79.50)
+    fc_5d = OilForecast(5, 0.68, -0.03, 0.015, 0.06, 72.75, 76.12, 79.50)
+    fc_10d = OilForecast(10, 0.64, -0.04, 0.024, 0.08, 72.00, 76.80, 81.00)
     cat = HeadlineCatalyst(
         source="EIA",
         text="Crude draw of 4.1M barrels — The Energy Information Administration reported a steep decline across Gulf Coast terminals that exceeded analyst consensus.",
@@ -87,24 +174,46 @@ def test_markdown_escaping_and_alert_formatting() -> None:
         oil_impact="bullish",
         confidence=0.82,
         horizon=5,
-        reason="[keyword-fallback] Draw reduces near-term supply cushion.",
+        reason="[keyword-fallback] Spadek zapasów ropy w USA — Mniejsze zapasy surowca oznaczają wyższy popyt lub niższą podaż w krótkim terminie, co pcha ceny ropy w górę.",
     )
+    snapshot = {
+        "spot_price": 75.0,
+        "ret_1d_pct": 1.4,
+        "ret_5d_pct": -2.1,
+        "brent_price": 79.0,
+        "wti_brent_spread": -4.0,
+    }
     msg = format_alert_message(
         spot_price=75.0,
-        forecasts=[fc],
+        forecasts=[fc_5d, fc_10d],
         catalysts=[cat],
         analogs=[{"date": "2024-01-01", "forward_returns": {5: 0.02}}],
         reasons=["high_conf_catalyst(eia_inventory:0.82)"],
         as_of="2025-05-15",
+        market_snapshot=snapshot,
     )
-    assert "Prognoza Cen Ropy" in msg
+    # Header & Executive Snapshot with market_snapshot + conviction badge
+    assert "Raport Rynku Ropy" in msg
+    assert "Cena Brent" in msg
+    assert "1d: \\+1\\.4%, 5d: \\-2\\.1%" in msg
+    assert "Wzrostowy" in msg
+    assert "Pewność: *Wysoka*" in msg
+    # Forecast section
+    assert "Prognoza Cenowa" in msg
     assert "Za 5 dni" in msg
+    assert "Za 2 tygodnie" in msg
+    # News section: full Polish title + explanation, no [keyword-fallback], no mid-sentence cutoff
+    assert "Główne Czynniki i Newsy" in msg
     assert "Zapasy ropy w USA" in msg
-    assert "Ważne newsy o ropie" in msg
-    assert "Similar Past Weeks" not in msg
+    assert "Spadek zapasów ropy w USA" in msg
+    assert "co pcha ceny ropy w górę\\." in msg
     assert "keyword-fallback" not in msg
     assert "Gulf Coast terminals" not in msg
-    assert "Crude draw of 4\\.1M barrels" in msg
+    # Market calendar & no Similar Past Weeks
+    assert "Kalendarz Rynkowy" in msg
+    assert "Raport zapasów EIA \\(USA\\): środa 16:30 czasu polskiego" in msg
+    assert "Similar Past Weeks" not in msg
+    assert "Ważne newsy o ropie" in msg
 
 
 def test_alert_policy_triggers_and_edge_suppression() -> None:

@@ -7,15 +7,23 @@ import json
 import logging
 import os
 import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from backtester import WalkForwardBacktester
+from chart_generator import generate_forecast_chart
 from config import EngineConfig, HeadlineCatalyst
 from forecaster import OilForecast, OilQuantForecaster
 from market_data import OilMarketDataProcessor
 from news_ingestor import OilNewsIngestor
 from news_scorer import OilNewsCatalystScorer
-from notifier import AlertDecision, AlertPolicy, TelegramNotifier, format_alert_message
+from notifier import (
+    AlertDecision,
+    AlertPolicy,
+    TelegramNotifier,
+    escape_markdown,
+    format_alert_message,
+)
 from regime_memory import RegimeContext, RegimeRetriever
 from state_store import EngineStateStore
 
@@ -23,7 +31,7 @@ logger = logging.getLogger("oil_quant.main")
 
 
 class OilQuantOrchestrator:
-    """Coordinates market data, news scoring, forecasting, regime memory, and Telegram alerts."""
+    """Coordinates market data, news scoring, forecasting, regime memory, charts, and Telegram alerts."""
 
     def __init__(
         self,
@@ -85,14 +93,23 @@ class OilQuantOrchestrator:
         force_alert: bool = False,
         run_backtest: bool = False,
     ) -> Dict[str, Any]:
-        """Execute one end-to-end market + news + forecast + alert cycle."""
+        """Execute one end-to-end market + news + forecast + chart + alert cycle."""
         market_df = self.market_processor.fetch_and_prepare_data()
         if market_df.empty:
             raise RuntimeError("Market data frame is empty; cannot generate forecast.")
 
         latest_row = market_df.iloc[-1]
-        market_date = str(market_df.index[-1].date()) if hasattr(market_df.index[-1], "date") else str(market_df.index[-1])
+        market_date = (
+            str(market_df.index[-1].date())
+            if hasattr(market_df.index[-1], "date")
+            else str(market_df.index[-1])
+        )
         spot_price = float(latest_row["close"])
+
+        market_snapshot = self.market_processor.latest_market_snapshot(market_df)
+        if not isinstance(market_snapshot, dict):
+            market_snapshot = OilMarketDataProcessor.latest_market_snapshot(market_df)
+
         vol_metric: Optional[float] = None
         for col in ("vol_ratio_5_20", "vol_zscore", "realized_vol_20d"):
             if col in market_df.columns and latest_row[col] == latest_row[col]:
@@ -130,6 +147,21 @@ class OilQuantOrchestrator:
             bt_res = self.backtester.run(market_df)
             backtest_summary = bt_res.to_dict()
 
+        # Generate dark-mode WTI forecast chart
+        ordered_forecasts = [forecasts[h] for h in sorted(forecasts.keys())]
+        chart_out_dir = Path(self.config.db_path).parent if self.config.db_path else Path("data")
+        chart_target = chart_out_dir / "latest_forecast.png"
+        chart_path: Optional[Path] = None
+        try:
+            chart_path = generate_forecast_chart(
+                market_df,
+                ordered_forecasts,
+                out_path=chart_target,
+                title_date=market_date,
+            )
+        except Exception as exc:
+            logger.warning("Forecast chart generation failed (%s); continuing without chart.", exc)
+
         # Evaluate alert policy
         last_delivered = self.state_store.last_delivered_run() if self.state_store is not None else None
         primary_horizon = self.config.horizons[0] if self.config.horizons else 5
@@ -150,9 +182,12 @@ class OilQuantOrchestrator:
         )
 
         delivery_result: Optional[Dict[str, Any]] = None
+        photo_delivery_result: Optional[Dict[str, Any]] = None
         delivered = False
         if decision.should_alert:
-            ordered_forecasts = [forecasts[h] for h in sorted(forecasts.keys())]
+            is_silent_heartbeat = bool(decision.reasons) and all(
+                r.startswith("weekly_heartbeat") for r in decision.reasons
+            )
             message_text = format_alert_message(
                 spot_price=spot_price,
                 forecasts=ordered_forecasts,
@@ -160,9 +195,26 @@ class OilQuantOrchestrator:
                 analogs=regime_context.market_analogs,
                 reasons=decision.reasons,
                 as_of=market_date,
+                market_snapshot=market_snapshot,
             )
-            delivery_result = self.notifier.send_message(message_text)
-            delivered = bool(delivery_result.get("ok", False)) and not bool(delivery_result.get("dry_run", False))
+            delivery_result = self.notifier.send_message(
+                message_text,
+                disable_notification=is_silent_heartbeat,
+            )
+            delivered = bool(delivery_result.get("ok", False)) and not bool(
+                delivery_result.get("dry_run", False)
+            )
+
+            if chart_path is not None and chart_path.exists():
+                try:
+                    caption = f"📈 *Wykres prognozy WTI \\({escape_markdown(market_date)}\\)*"
+                    photo_delivery_result = self.notifier.send_photo(
+                        chart_path,
+                        caption=caption,
+                        disable_notification=is_silent_heartbeat,
+                    )
+                except Exception as exc:
+                    logger.warning("Telegram send_photo failed (%s); text report was still sent.", exc)
 
         run_id: Optional[int] = None
         if self.state_store is not None:
@@ -179,15 +231,18 @@ class OilQuantOrchestrator:
             "run_id": run_id,
             "market_date": market_date,
             "spot_price": spot_price,
+            "market_snapshot": market_snapshot,
             "forecasts": {str(h): fc.to_dict() for h, fc in forecasts.items()},
             "scored_headlines_count": len(scored_catalysts),
             "market_analogs_count": len(regime_context.market_analogs),
+            "chart_path": str(chart_path) if chart_path is not None else None,
             "alert_decision": {
                 "should_alert": decision.should_alert,
                 "reasons": decision.reasons,
                 "delivered": delivered,
             },
             "delivery_result": delivery_result,
+            "photo_delivery_result": photo_delivery_result,
             "backtest": backtest_summary,
         }
 
@@ -199,7 +254,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--force-alert", action="store_true", help="Force Telegram alert delivery.")
     parser.add_argument("--no-state", action="store_true", help="Disable SQLite state persistence.")
     parser.add_argument("--db-path", type=str, default=None, help="Override SQLite DB path.")
-    parser.add_argument("--lookback", type=str, default=None, help="Override market data lookback period (e.g., 5y, 2y).")
+    parser.add_argument(
+        "--lookback",
+        type=str,
+        default=None,
+        help="Override market data lookback period (e.g., 5y, 2y).",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Do not send live Telegram messages.")
     return parser
 
