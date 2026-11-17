@@ -17,7 +17,6 @@ if str(ROOT) not in sys.path:
 from config import EngineConfig, HeadlineCatalyst, compute_headline_hash
 from news_ingestor import OilNewsIngestor, parse_utc_timestamp, strip_html
 from news_scorer import OilNewsCatalystScorer
-from watcher import news_watcher
 
 
 RSS_SAMPLE = """<?xml version="1.0" encoding="UTF-8"?>
@@ -182,84 +181,3 @@ def test_news_scorer_fallback_on_error_and_no_api_key(monkeypatch: pytest.Monkey
     assert noise.catalyst == "noise"
     assert noise.oil_impact == "neutral"
     assert " — " in noise.reason
-
-
-def test_watcher_dedup_spike_detection_and_github_dispatch(tmp_path: Path) -> None:
-    state_file = tmp_path / "watcher_state.json"
-
-    # Case 1: Single non-keyword headline -> no spike
-    rss_quiet = """<rss version="2.0"><channel>
-      <item><title>Energy stocks trade sideways</title><link>https://x.com/1</link></item>
-    </channel></rss>"""
-    session = MagicMock(spec=requests.Session)
-    session.get.return_value = _mock_response(text=rss_quiet)
-
-    r1 = news_watcher.poll_once(
-        feeds=["https://x.com/rss"],
-        state_path=state_file,
-        github_repo="owner/repo",
-        github_token="ghp_test",
-        dry_run=False,
-        session=session,
-    )
-    assert r1["new_count"] == 1
-    assert r1["is_spike"] is False
-    assert r1["dispatched"] is False
-    session.post.assert_not_called()
-
-    # Case 2: Re-polling same headline -> deduped (new_count == 0)
-    r2 = news_watcher.poll_once(
-        feeds=["https://x.com/rss"],
-        state_path=state_file,
-        github_repo="owner/repo",
-        github_token="ghp_test",
-        dry_run=False,
-        session=session,
-    )
-    assert r2["new_count"] == 0
-    assert r2["is_spike"] is False
-
-    # Case 3: Dry-run with keyword spike -> detects spike, does NOT dispatch or overwrite state
-    rss_spike = """<rss version="2.0"><channel>
-      <item><title>OPEC announces emergency production cut</title><link>https://x.com/2</link></item>
-    </channel></rss>"""
-    session.get.return_value = _mock_response(text=rss_spike)
-    r3_dry = news_watcher.poll_once(
-        feeds=["https://x.com/rss"],
-        state_path=state_file,
-        github_repo="owner/repo",
-        github_token="ghp_test",
-        dry_run=True,
-        session=session,
-    )
-    assert r3_dry["is_spike"] is True
-    assert r3_dry["dispatched"] is False
-    session.post.assert_not_called()
-
-    # Case 4: Live spike dispatch -> POSTs to GitHub repository_dispatch
-    session.post.return_value = _mock_response(status_code=204)
-    r4_live = news_watcher.poll_once(
-        feeds=["https://x.com/rss"],
-        state_path=state_file,
-        github_repo="owner/repo",
-        github_token="ghp_test",
-        dry_run=False,
-        session=session,
-    )
-    assert r4_live["is_spike"] is True
-    assert r4_live["dispatched"] is True
-    session.post.assert_called_once()
-    call_args = session.post.call_args
-    assert call_args.args[0] == "https://api.github.com/repos/owner/repo/dispatches"
-    assert call_args.kwargs["json"]["event_type"] == "oil-news-spike"
-    assert "opec" in call_args.kwargs["json"]["client_payload"]["matched_keywords"]
-
-    saved_state = json.loads(state_file.read_text(encoding="utf-8"))
-    assert len(saved_state["seen_hashes"]) == 2
-
-    # Case 5: >= 3 non-keyword headlines also trigger spike
-    is_burst, details = news_watcher.detect_spike(
-        [{"title": "Headline 1"}, {"title": "Headline 2"}, {"title": "Headline 3"}]
-    )
-    assert is_burst is True
-    assert any(r.startswith("headline_burst:") for r in details["reasons"])

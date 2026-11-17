@@ -2,20 +2,15 @@ name: Oil Quant RAG Engine
 
 on:
   schedule:
-    # Daily weekday run at 13:00 UTC (ahead of NYMEX WTI regular session)
-    - cron: "0 13 * * 1-5"
-    # Wednesday EIA Weekly Petroleum Status Report window (10:30 AM ET -> 14:35 / 15:35 UTC)
-    - cron: "35 14 * * 3"
-    - cron: "35 15 * * 3"
-  repository_dispatch:
-    types: [oil-news-spike]
+    # Codziennie o 20:00 czasu polskiego (19:00 UTC w czasie zimowym CET)
+    - cron: "0 19 * * *"
   workflow_dispatch:
     inputs:
       force_alert:
         description: "Force Telegram alert delivery regardless of policy"
         required: false
         type: boolean
-        default: false
+        default: true
       backtest:
         description: "Run purged walk-forward backtest"
         required: false
@@ -64,7 +59,9 @@ jobs:
           TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
         run: |
           ARGS=""
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            ARGS="--force-alert"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             if [ "${{ inputs.force_alert }}" = "true" ]; then
               ARGS="$ARGS --force-alert"
             fi
