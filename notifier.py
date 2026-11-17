@@ -279,15 +279,45 @@ class AlertPolicy:
         return AlertDecision(should_alert=should_alert, reasons=reasons, summary=summary)
 
 
-def _escape_code(text: Any) -> str:
-    """Escape only backslash and backtick for text inside MarkdownV2 code blocks."""
-    s = "" if text is None else str(text)
-    return s.replace("\\", "\\\\").replace("`", "\\`")
+_CATALYST_LABELS: Dict[str, str] = {
+    "supply_cut": "Supply Cut",
+    "supply_glut": "Oversupply",
+    "geopolitical": "Geopolitics",
+    "demand_macro": "Global Demand",
+    "eia_inventory": "US Oil Inventories",
+    "usd_rates": "US Dollar & Rates",
+    "noise": "Market News",
+}
+
+_IMPACT_LABELS: Dict[str, str] = {
+    "bullish": "📈 Upward pressure",
+    "bearish": "📉 Downward pressure",
+    "neutral": "➖ Neutral",
+}
 
 
-def _prob_bar(p: float, width: int = 10) -> str:
-    filled = max(0, min(width, int(round(p * width))))
-    return "█" * filled + "░" * (width - filled)
+def _human_horizon(days: int) -> str:
+    if days == 5:
+        return "Next 5 Days"
+    if days in (10, 14):
+        return "Next 2 Weeks"
+    return f"Next {days} Days"
+
+
+def _human_reason(reason: str) -> str:
+    if reason == "initial_run":
+        return "First report"
+    if reason == "forced_alert":
+        return "Manual update"
+    if reason.startswith("forecast_shift"):
+        return "Forecast shifted"
+    if reason.startswith("high_conf_catalyst"):
+        return "Breaking oil news"
+    if reason.startswith("vol_spike_edge"):
+        return "Unusual price swings"
+    if reason.startswith("weekly_heartbeat"):
+        return "Weekly check-in"
+    return reason
 
 
 def format_alert_message(
@@ -298,86 +328,92 @@ def format_alert_message(
     reasons: Sequence[str] = (),
     as_of: Optional[str] = None,
 ) -> str:
-    """Format an oil quant briefing into a clean, scannable Telegram MarkdownV2 message."""
+    """Format an oil price briefing into plain, non-technical Telegram MarkdownV2."""
     esc = escape_markdown
 
-    # Determine overall directional bias from primary (shortest) forecast horizon
-    bias = "NEUTRAL"
+    headline_outlook = "Mixed / Unclear"
     if forecasts:
         first_fc = forecasts[0]
-        first_p_up = float(first_fc["p_up"] if isinstance(first_fc, dict) else first_fc.p_up)
-        if first_p_up >= 0.58:
-            bias = "BULLISH"
-        elif first_p_up <= 0.42:
-            bias = "BEARISH"
+        p_up = float(first_fc["p_up"] if isinstance(first_fc, dict) else first_fc.p_up)
+        if p_up >= 0.58:
+            headline_outlook = f"📈 Likely to Rise ({p_up:.0%} chance)"
+        elif p_up <= 0.42:
+            headline_outlook = f"📉 Likely to Fall ({(1.0 - p_up):.0%} chance)"
+        else:
+            headline_outlook = f"⚖️ Mixed / Sideways ({p_up:.0%} chance up)"
 
-    card_lines: List[str] = [
-        f"SPOT    : ${spot_price:.2f}  |  BIAS: {bias}",
+    date_part = f" \\({esc(as_of)}\\)" if as_of else ""
+    lines: List[str] = [
+        f"🛢️ *Oil Price Outlook*{date_part}",
+        "",
+        f"Current Oil Price \\(WTI\\): *{esc(f'${spot_price:.2f}')}* / barrel",
+        f"Overall Outlook: *{esc(headline_outlook)}*",
     ]
-    if as_of:
-        card_lines.append(f"AS OF   : {as_of}")
-    if reasons:
-        card_lines.append(f"TRIGGER : {', '.join(reasons)}")
 
     if forecasts:
-        card_lines.append("----------------------------------------")
-        card_lines.append("FORECASTS (P(Up) | P10 / P50 / P90)")
+        lines.append("")
+        lines.append("📊 *Price Forecast*")
         for fc in forecasts:
-            h = fc["horizon_days"] if isinstance(fc, dict) else fc.horizon_days
+            h = int(fc["horizon_days"] if isinstance(fc, dict) else fc.horizon_days)
             p_up = float(fc["p_up"] if isinstance(fc, dict) else fc.p_up)
             p10 = float(fc["p10_price"] if isinstance(fc, dict) else fc.p10_price)
             p50 = float(fc["p50_price"] if isinstance(fc, dict) else fc.p50_price)
             p90 = float(fc["p90_price"] if isinstance(fc, dict) else fc.p90_price)
-            bar = _prob_bar(p_up, width=10)
-            card_lines.append(
-                f"  {str(h) + 'd':<4} [{bar}] {p_up * 100:>3.0f}% | ${p10:.2f} / ${p50:.2f} / ${p90:.2f}"
-            )
-
-    if analogs:
-        card_lines.append("----------------------------------------")
-        card_lines.append("REGIME MEMORY (historical analogs)")
-        for a in analogs[:3]:
-            if isinstance(a, dict):
-                dt = a.get("date", a.get("market_date", ""))
-                sim = float(a.get("similarity", a.get("score", 0.0)))
-                fwd_map = a.get("forward_returns") or {}
-                fwd = fwd_map.get(5, fwd_map.get("5", a.get("fwd_5d_ret", a.get("forward_return", None))))
-                fwd_str = f" | 5d fwd {float(fwd):+.2%}" if fwd is not None else ""
-                card_lines.append(f"  {dt}  sim {sim:.2f}{fwd_str}")
-            elif hasattr(a, "date") and hasattr(a, "similarity"):
-                fwd_map = getattr(a, "forward_returns", {}) or {}
-                fwd = fwd_map.get(5)
-                fwd_str = f" | 5d fwd {float(fwd):+.2%}" if fwd is not None else ""
-                card_lines.append(f"  {a.date}  sim {float(a.similarity):.2f}{fwd_str}")
+            if p_up >= 0.5:
+                chance_str = f"{p_up:.0%} chance of rising"
             else:
-                card_lines.append(f"  {a}")
-
-    card_block = _escape_code("\n".join(card_lines))
-    lines: List[str] = [
-        "*WTI Crude \\(CL\\=F\\) Quant Briefing*",
-        f"```text\n{card_block}\n```",
-    ]
+                chance_str = f"{(1.0 - p_up):.0%} chance of falling"
+            lines.append(f"• *{_human_horizon(h)}* — {esc(chance_str)}")
+            lines.append(f"  Expected price: *{esc(f'${p50:.2f}')}*")
+            lines.append(f"  Likely range: {esc(f'${p10:.2f} – ${p90:.2f}')}")
 
     non_noise = [
         c for c in catalysts
         if str(c["catalyst"] if isinstance(c, dict) else c.catalyst).lower() != "noise"
     ]
     if non_noise:
-        lines.append("*Top Oil Catalysts \\(XAI\\):*")
+        lines.append("")
+        lines.append("📰 *Key News Driving Oil*")
         for c in non_noise[:3]:
-            cat = str(c["catalyst"] if isinstance(c, dict) else c.catalyst)
-            impact = str(c["oil_impact"] if isinstance(c, dict) else c.oil_impact).upper()
-            conf = float(c["confidence"] if isinstance(c, dict) else c.confidence)
+            raw_cat = str(c["catalyst"] if isinstance(c, dict) else c.catalyst).lower()
+            raw_impact = str(c["oil_impact"] if isinstance(c, dict) else c.oil_impact).lower()
             source = str(c.get("source", "") if isinstance(c, dict) else getattr(c, "source", ""))
             text = str(c["text"] if isinstance(c, dict) else c.text)
             reason = str(c.get("reason", "") if isinstance(c, dict) else getattr(c, "reason", ""))
+            cat_label = _CATALYST_LABELS.get(raw_cat, raw_cat.replace("_", " ").title())
+            impact_label = _IMPACT_LABELS.get(raw_impact, raw_impact.title())
             snippet = text[:110] + ("..." if len(text) > 110 else "")
-            src_part = f" \\| {esc(source)}" if source else ""
-            lines.append(
-                f"• *{esc(impact)}* \\[{esc(cat)} \\| {esc(f'{conf:.0%}')}{src_part}\\]\n"
-                f"  {esc(snippet)}"
-            )
+            src_part = f" · {esc(source)}" if source else ""
+            lines.append(f"• {esc(impact_label)} \\(*{esc(cat_label)}*{src_part}\\)")
+            lines.append(f"  {esc(snippet)}")
             if reason:
                 lines.append(f"  _Why: {esc(reason)}_")
+
+    if analogs:
+        lines.append("")
+        lines.append("🕰️ *Similar Past Weeks*")
+        for a in analogs[:3]:
+            if isinstance(a, dict):
+                dt = a.get("date", a.get("market_date", ""))
+                fwd_map = a.get("forward_returns") or {}
+                fwd = fwd_map.get(5, fwd_map.get("5", a.get("fwd_5d_ret", a.get("forward_return", None))))
+                if fwd is not None:
+                    lines.append(f"• {esc(dt)}: 5 days later oil moved *{esc(f'{float(fwd):+.1%}')}*")
+                else:
+                    lines.append(f"• {esc(dt)}")
+            elif hasattr(a, "date"):
+                fwd_map = getattr(a, "forward_returns", {}) or {}
+                fwd = fwd_map.get(5)
+                if fwd is not None:
+                    lines.append(f"• {esc(a.date)}: 5 days later oil moved *{esc(f'{float(fwd):+.1%}')}*")
+                else:
+                    lines.append(f"• {esc(a.date)}")
+            else:
+                lines.append(f"• {esc(str(a))}")
+
+    if reasons:
+        human_reasons = [_human_reason(r) for r in reasons]
+        lines.append("")
+        lines.append(f"_Sent because: {esc(', '.join(human_reasons))}_")
 
     return "\n".join(lines)

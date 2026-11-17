@@ -96,9 +96,10 @@ def test_markdown_escaping_and_alert_formatting() -> None:
         reasons=["high_conf_catalyst(eia_inventory:0.82)"],
         as_of="2025-05-15",
     )
-    assert "WTI Crude" in msg
-    assert "5d" in msg
-    assert "eia\\_inventory" in msg
+    assert "Oil Price Outlook" in msg
+    assert "Next 5 Days" in msg
+    assert "US Oil Inventories" in msg
+    assert "Breaking oil news" in msg
 
 
 def test_alert_policy_triggers_and_edge_suppression() -> None:
