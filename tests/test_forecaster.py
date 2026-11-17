@@ -222,3 +222,14 @@ def test_backtester_purged_splits_and_transaction_costs() -> None:
 
     assert pinball_loss(np.array([0.0, 1.0]), np.array([0.0, 1.0]), 0.5) == 0.0
     assert "per_horizon" in res_with_cost.to_dict()
+
+
+def test_prepare_features_survives_missing_secondary_ticker() -> None:
+    proc = OilMarketDataProcessor()
+    frames = _make_synthetic_asset_frames(n_days=120, seed=19)
+    frames.pop("DX-Y.NYB")
+    df = proc.prepare_features(frames)
+    assert not df.empty
+    assert (df["dxy_ret_1d"] == 0.0).all()
+    assert (df["dxy_ret_5d"] == 0.0).all()
+    assert (df["dxy_ret_20d"] == 0.0).all()

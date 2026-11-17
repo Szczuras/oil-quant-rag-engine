@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+import time
+
 import numpy as np
 import pandas as pd
 import yfinance as yf
 
 from config import EngineConfig
+
+logger = logging.getLogger(__name__)
 
 
 class OilMarketDataProcessor:
@@ -68,7 +73,7 @@ class OilMarketDataProcessor:
             "auto_adjust": True,
             "progress": False,
             "group_by": "ticker",
-            "threads": True,
+            "threads": False,
         }
         if end_date is not None:
             dl_kwargs.pop("period", None)
@@ -77,11 +82,37 @@ class OilMarketDataProcessor:
                 pd.Timestamp(end_date) - pd.DateOffset(years=5)
             ).strftime("%Y-%m-%d")
 
-        raw = yf.download(**dl_kwargs)
-        if raw is None or raw.empty:
+        asset_frames: dict[str, pd.DataFrame] = {}
+        try:
+            raw = yf.download(**dl_kwargs)
+            if raw is not None and not raw.empty:
+                asset_frames = self._split_downloaded_frames(raw, tickers)
+        except Exception as exc:
+            logger.warning("Batch yfinance download failed (%s); falling back to per-ticker fetch.", exc)
+
+        # Retry any missing tickers sequentially (avoids yfinance SQLite tz-cache lock).
+        missing = [t for t in tickers if t not in asset_frames or asset_frames[t].empty]
+        for ticker in missing:
+            single_kwargs = dict(dl_kwargs)
+            single_kwargs["tickers"] = ticker
+            single_kwargs.pop("group_by", None)
+            for attempt in range(2):
+                try:
+                    sub = yf.download(**single_kwargs)
+                    if sub is not None and not sub.empty:
+                        if isinstance(sub.columns, pd.MultiIndex):
+                            sub = sub.droplevel(-1, axis=1)
+                        sub = sub.dropna(how="all")
+                        if not sub.empty:
+                            asset_frames[ticker] = sub
+                            break
+                except Exception as exc:
+                    logger.warning("Retry %d failed for %s: %s", attempt + 1, ticker, exc)
+                time.sleep(0.5 * (attempt + 1))
+
+        if not asset_frames:
             raise RuntimeError("yfinance returned empty data for oil market tickers.")
 
-        asset_frames = self._split_downloaded_frames(raw, tickers)
         return self.prepare_features(asset_frames)
 
     def prepare_features(self, asset_frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -122,27 +153,50 @@ class OilMarketDataProcessor:
         df["sma_ratio_50"] = close / close.rolling(50, min_periods=50).mean() - 1.0
         df["rsi_14"] = self._compute_rsi(close, window=14)
 
-        # 2. WTI - Brent spread
-        spread = close - brent_close
-        df["wti_brent_spread"] = spread
-        df["wti_brent_spread_chg_5d"] = spread.diff(5)
-        spread_mean_20 = spread.rolling(20, min_periods=20).mean()
-        spread_std_20 = spread.rolling(20, min_periods=20).std().replace(0.0, np.nan)
-        df["wti_brent_spread_zscore_20d"] = (spread - spread_mean_20) / spread_std_20
+        # 2. WTI - Brent spread (fallback to 0.0 if Brent unavailable)
+        if brent_close.notna().any():
+            spread = close - brent_close
+            df["wti_brent_spread"] = spread
+            df["wti_brent_spread_chg_5d"] = spread.diff(5)
+            spread_mean_20 = spread.rolling(20, min_periods=20).mean()
+            spread_std_20 = spread.rolling(20, min_periods=20).std().replace(0.0, np.nan)
+            df["wti_brent_spread_zscore_20d"] = (spread - spread_mean_20) / spread_std_20
+        else:
+            logger.warning("Brent (%s) unavailable; zero-filling spread features.", self.config.brent_asset)
+            df["wti_brent_spread"] = 0.0
+            df["wti_brent_spread_chg_5d"] = 0.0
+            df["wti_brent_spread_zscore_20d"] = 0.0
 
-        # 3. Macro & cross-asset features (DXY, XLE, 10Y yield)
-        dxy_log = np.log(dxy_close.where(dxy_close > 0))
-        df["dxy_ret_1d"] = dxy_log.diff(1)
-        df["dxy_ret_5d"] = dxy_log.diff(5)
-        df["dxy_ret_20d"] = dxy_log.diff(20)
+        # 3. Macro & cross-asset features (DXY, XLE, 10Y yield — degrade gracefully if missing)
+        if dxy_close.notna().any():
+            dxy_log = np.log(dxy_close.where(dxy_close > 0))
+            df["dxy_ret_1d"] = dxy_log.diff(1)
+            df["dxy_ret_5d"] = dxy_log.diff(5)
+            df["dxy_ret_20d"] = dxy_log.diff(20)
+        else:
+            logger.warning("DXY (%s) unavailable; zero-filling DXY features.", self.config.dxy_asset)
+            df["dxy_ret_1d"] = 0.0
+            df["dxy_ret_5d"] = 0.0
+            df["dxy_ret_20d"] = 0.0
 
-        xle_log = np.log(xle_close.where(xle_close > 0))
-        df["xle_ret_1d"] = xle_log.diff(1)
-        df["xle_ret_5d"] = xle_log.diff(5)
-        df["xle_rel_wti_5d"] = df["xle_ret_5d"] - df["ret_5d"]
+        if xle_close.notna().any():
+            xle_log = np.log(xle_close.where(xle_close > 0))
+            df["xle_ret_1d"] = xle_log.diff(1)
+            df["xle_ret_5d"] = xle_log.diff(5)
+            df["xle_rel_wti_5d"] = df["xle_ret_5d"] - df["ret_5d"]
+        else:
+            logger.warning("XLE (%s) unavailable; zero-filling XLE features.", self.config.energy_etf)
+            df["xle_ret_1d"] = 0.0
+            df["xle_ret_5d"] = 0.0
+            df["xle_rel_wti_5d"] = 0.0
 
-        df["rates_chg_1d"] = rates_close.diff(1)
-        df["rates_chg_5d"] = rates_close.diff(5)
+        if rates_close.notna().any():
+            df["rates_chg_1d"] = rates_close.diff(1)
+            df["rates_chg_5d"] = rates_close.diff(5)
+        else:
+            logger.warning("Rates (%s) unavailable; zero-filling rate features.", self.config.rates_asset)
+            df["rates_chg_1d"] = 0.0
+            df["rates_chg_5d"] = 0.0
 
         # 4. Realized volatility (annualized)
         df["realized_vol_5d"] = df["ret_1d"].rolling(5, min_periods=5).std() * np.sqrt(252.0)
