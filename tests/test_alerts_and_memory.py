@@ -80,19 +80,20 @@ def test_markdown_escaping_and_alert_formatting() -> None:
     fc = OilForecast(5, 0.65, -0.03, 0.015, 0.06, 72.75, 76.12, 79.50)
     cat = HeadlineCatalyst(
         source="EIA",
-        text="Crude draw of 4.1M barrels",
+        text="Crude draw of 4.1M barrels — The Energy Information Administration reported a steep decline across Gulf Coast terminals that exceeded analyst consensus.",
         published_ts="2025-05-15T14:35:00Z",
         headline_hash="h1",
         catalyst="eia_inventory",
         oil_impact="bullish",
         confidence=0.82,
         horizon=5,
-        reason="Draw",
+        reason="[keyword-fallback] Draw reduces near-term supply cushion.",
     )
     msg = format_alert_message(
         spot_price=75.0,
         forecasts=[fc],
         catalysts=[cat],
+        analogs=[{"date": "2024-01-01", "forward_returns": {5: 0.02}}],
         reasons=["high_conf_catalyst(eia_inventory:0.82)"],
         as_of="2025-05-15",
     )
@@ -100,6 +101,10 @@ def test_markdown_escaping_and_alert_formatting() -> None:
     assert "Next 5 Days" in msg
     assert "US Oil Inventories" in msg
     assert "Breaking oil news" in msg
+    assert "Similar Past Weeks" not in msg
+    assert "keyword-fallback" not in msg
+    assert "Gulf Coast terminals" not in msg
+    assert "Crude draw of 4\\.1M barrels" in msg
 
 
 def test_alert_policy_triggers_and_edge_suppression() -> None:

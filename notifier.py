@@ -320,6 +320,19 @@ def _human_reason(reason: str) -> str:
     return reason
 
 
+def _extract_clean_headline(text: str, max_len: int = 160) -> str:
+    """Return the article title (before ' — ') cleanly without mid-sentence truncation."""
+    title = text.split(" — ", 1)[0].strip()
+    if len(title) <= max_len:
+        return title
+    return title[: max_len - 3].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+
+
+def _clean_reason_text(reason: str) -> str:
+    """Strip internal diagnostic prefixes from user-facing explanation text."""
+    return re.sub(r"^\[[^\]]+\]\s*", "", reason).strip()
+
+
 def format_alert_message(
     spot_price: float,
     forecasts: Sequence[Any],
@@ -379,37 +392,17 @@ def format_alert_message(
             raw_impact = str(c["oil_impact"] if isinstance(c, dict) else c.oil_impact).lower()
             source = str(c.get("source", "") if isinstance(c, dict) else getattr(c, "source", ""))
             text = str(c["text"] if isinstance(c, dict) else c.text)
-            reason = str(c.get("reason", "") if isinstance(c, dict) else getattr(c, "reason", ""))
+            reason = _clean_reason_text(
+                str(c.get("reason", "") if isinstance(c, dict) else getattr(c, "reason", ""))
+            )
             cat_label = _CATALYST_LABELS.get(raw_cat, raw_cat.replace("_", " ").title())
             impact_label = _IMPACT_LABELS.get(raw_impact, raw_impact.title())
-            snippet = text[:110] + ("..." if len(text) > 110 else "")
+            headline = _extract_clean_headline(text)
             src_part = f" · {esc(source)}" if source else ""
             lines.append(f"• {esc(impact_label)} \\(*{esc(cat_label)}*{src_part}\\)")
-            lines.append(f"  {esc(snippet)}")
+            lines.append(f"  {esc(headline)}")
             if reason:
-                lines.append(f"  _Why: {esc(reason)}_")
-
-    if analogs:
-        lines.append("")
-        lines.append("🕰️ *Similar Past Weeks*")
-        for a in analogs[:3]:
-            if isinstance(a, dict):
-                dt = a.get("date", a.get("market_date", ""))
-                fwd_map = a.get("forward_returns") or {}
-                fwd = fwd_map.get(5, fwd_map.get("5", a.get("fwd_5d_ret", a.get("forward_return", None))))
-                if fwd is not None:
-                    lines.append(f"• {esc(dt)}: 5 days later oil moved *{esc(f'{float(fwd):+.1%}')}*")
-                else:
-                    lines.append(f"• {esc(dt)}")
-            elif hasattr(a, "date"):
-                fwd_map = getattr(a, "forward_returns", {}) or {}
-                fwd = fwd_map.get(5)
-                if fwd is not None:
-                    lines.append(f"• {esc(a.date)}: 5 days later oil moved *{esc(f'{float(fwd):+.1%}')}*")
-                else:
-                    lines.append(f"• {esc(a.date)}")
-            else:
-                lines.append(f"• {esc(str(a))}")
+                lines.append(f"  _{esc(reason)}_")
 
     if reasons:
         human_reasons = [_human_reason(r) for r in reasons]

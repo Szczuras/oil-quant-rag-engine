@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from typing import Any, Callable, Sequence
 
 import requests
+
+logger = logging.getLogger("oil_quant.news_scorer")
 
 from config import (
     EngineConfig,
@@ -24,14 +27,14 @@ _GEMINI_ENDPOINT = (
 )
 
 _SYSTEM_PROMPT = (
-    "You are an institutional crude-oil quantitative macro analyst. "
+    "You are an energy market analyst explaining oil news in plain English. "
     "Classify the given headline for its impact on WTI crude oil (CL=F) over the next 5-10 trading days. "
     "Return ONLY valid JSON with keys: catalyst, oil_impact, confidence, horizon, reason. "
     "Allowed catalyst values: supply_cut, supply_glut, geopolitical, demand_macro, eia_inventory, usd_rates, noise. "
     "Allowed oil_impact values: bullish, bearish, neutral. "
     "confidence must be a float between 0.0 and 1.0. "
     "horizon must be an integer (5 or 10). "
-    "reason must be a concise 1-sentence explanation."
+    "reason must be 1 complete, plain-English sentence summarizing what happened and why it pushes oil prices up, down, or neither."
 )
 
 # Deterministic keyword rules: (catalyst, impact, confidence, horizon, keywords, reason)
@@ -237,8 +240,10 @@ class OilNewsCatalystScorer:
                     headline_hash=h_hash,
                     api_key=api_key,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Gemini scoring failed (%s); falling back to keyword rules.", exc)
+        else:
+            logger.info("GEMINI_API_KEY not set; using keyword fallback for headline scoring.")
 
         return self._score_with_keywords(
             source=source,

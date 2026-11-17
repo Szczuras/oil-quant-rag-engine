@@ -192,9 +192,12 @@ class OilNewsIngestor:
                 continue
 
             if clean_summary and clean_summary.lower() != clean_title.lower():
-                # Keep headline concise while preserving key context.
-                snippet = clean_summary[:240].rstrip()
-                text = f"{clean_title} — {snippet}"
+                # Keep full sentence(s) from summary without cutting mid-word.
+                sentences = re.split(r"(?<=[.!?])\s+", clean_summary)
+                summary_part = sentences[0].strip() if sentences else clean_summary
+                if len(summary_part) > 240:
+                    summary_part = summary_part[:237].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+                text = f"{clean_title} — {summary_part}"
             else:
                 text = clean_title
 
