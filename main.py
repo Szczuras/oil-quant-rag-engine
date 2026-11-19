@@ -222,17 +222,73 @@ class OilQuantOrchestrator:
         webhook_token = os.environ.get("ROPABRIEF_WEBHOOK_TOKEN", "").strip()
         if webhook_url and not self.notifier.dry_run:
             try:
+                import re as _re
+                import time as _time
                 import requests as _requests
 
-                catalyst_dicts = [
-                    {
-                        "catalyst": getattr(c, "catalyst", None) or (c.get("catalyst") if isinstance(c, dict) else ""),
-                        "oil_impact": getattr(c, "oil_impact", None) or (c.get("oil_impact") if isinstance(c, dict) else "neutral"),
-                        "source": getattr(c, "source", None) or (c.get("source") if isinstance(c, dict) else ""),
-                        "text": getattr(c, "text", None) or (c.get("text") if isinstance(c, dict) else ""),
-                        "reason": getattr(c, "reason", None) or (c.get("reason") if isinstance(c, dict) else ""),
-                    }
-                    for c in scored_catalysts[:8]
+                def _clean_text(val: Any) -> str:
+                    return _re.sub(r"^\[[^\]]+\]\s*", "", str(val or "")).strip()
+
+                non_noise_catalysts = [
+                    c
+                    for c in scored_catalysts
+                    if str(
+                        getattr(c, "catalyst", None)
+                        or (c.get("catalyst") if isinstance(c, dict) else "")
+                    ).lower()
+                    != "noise"
+                ]
+                ordered_catalysts = sorted(
+                    non_noise_catalysts,
+                    key=lambda c: float(
+                        getattr(c, "confidence", None)
+                        or (c.get("confidence", 0.0) if isinstance(c, dict) else 0.0)
+                        or 0.0
+                    ),
+                    reverse=True,
+                )
+
+                catalyst_dicts: List[Dict[str, Any]] = []
+                seen_catalyst_keys: set[str] = set()
+                for c in ordered_catalysts:
+                    cat_name = str(
+                        getattr(c, "catalyst", None)
+                        or (c.get("catalyst") if isinstance(c, dict) else "")
+                    )
+                    oil_impact = str(
+                        getattr(c, "oil_impact", None)
+                        or (c.get("oil_impact") if isinstance(c, dict) else "neutral")
+                    )
+                    source = str(
+                        getattr(c, "source", None)
+                        or (c.get("source") if isinstance(c, dict) else "")
+                    )
+                    text = _clean_text(
+                        getattr(c, "text", None)
+                        or (c.get("text") if isinstance(c, dict) else "")
+                    )
+                    reason = _clean_text(
+                        getattr(c, "reason", None)
+                        or (c.get("reason") if isinstance(c, dict) else "")
+                    )
+                    dedup_key = (reason or text).lower()
+                    if not dedup_key or dedup_key in seen_catalyst_keys:
+                        continue
+                    seen_catalyst_keys.add(dedup_key)
+                    catalyst_dicts.append(
+                        {
+                            "catalyst": cat_name,
+                            "oil_impact": oil_impact,
+                            "source": source,
+                            "text": text,
+                            "reason": reason,
+                        }
+                    )
+                    if len(catalyst_dicts) >= 5:
+                        break
+
+                commentary_lines = [
+                    f"• {c['reason']}" for c in catalyst_dicts if c.get("reason")
                 ]
                 webhook_payload = {
                     "market_date": market_date,
@@ -240,27 +296,37 @@ class OilQuantOrchestrator:
                     "market_snapshot": market_snapshot,
                     "forecasts": {str(h): fc.to_dict() for h, fc in forecasts.items()},
                     "scored_catalysts": catalyst_dicts,
-                    "aiCommentary": "\n".join(
-                        f"• {c['reason']}" for c in catalyst_dicts if c.get("reason")
-                    ),
+                    "aiCommentary": "\n".join(commentary_lines),
                 }
                 headers = {"Authorization": f"Bearer {webhook_token}"} if webhook_token else {}
-                if chart_path is not None and chart_path.exists():
-                    with open(chart_path, "rb") as chart_fp:
-                        resp = _requests.post(
-                            webhook_url,
-                            headers=headers,
-                            data={"payload": json.dumps(webhook_payload)},
-                            files={"chart": ("latest_forecast.png", chart_fp, "image/png")},
-                            timeout=20,
-                        )
-                else:
-                    resp = _requests.post(
-                        webhook_url,
-                        headers={**headers, "Content-Type": "application/json"},
-                        json=webhook_payload,
-                        timeout=20,
-                    )
+                resp = None
+                for attempt in range(2):
+                    try:
+                        if chart_path is not None and chart_path.exists():
+                            with open(chart_path, "rb") as chart_fp:
+                                resp = _requests.post(
+                                    webhook_url,
+                                    headers=headers,
+                                    data={"payload": json.dumps(webhook_payload)},
+                                    files={"chart": ("latest_forecast.png", chart_fp, "image/png")},
+                                    timeout=65,
+                                )
+                        else:
+                            resp = _requests.post(
+                                webhook_url,
+                                headers={**headers, "Content-Type": "application/json"},
+                                json=webhook_payload,
+                                timeout=65,
+                            )
+                        if resp.status_code < 500 or attempt == 1:
+                            break
+                        _time.sleep(5)
+                    except _requests.RequestException:
+                        if attempt == 1:
+                            raise
+                        _time.sleep(5)
+
+                assert resp is not None
                 webhook_delivery_result = {"status_code": resp.status_code, "ok": resp.ok}
                 if not resp.ok:
                     logger.warning("RopaBrief webhook returned %s: %s", resp.status_code, resp.text[:300])
@@ -295,6 +361,7 @@ class OilQuantOrchestrator:
             },
             "delivery_result": delivery_result,
             "photo_delivery_result": photo_delivery_result,
+            "webhook_delivery_result": webhook_delivery_result,
             "backtest": backtest_summary,
         }
 
