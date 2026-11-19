@@ -57,6 +57,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+          ROPABRIEF_WEBHOOK_URL: ${{ secrets.ROPABRIEF_WEBHOOK_URL }}
+          ROPABRIEF_WEBHOOK_TOKEN: ${{ secrets.ROPABRIEF_WEBHOOK_TOKEN }}
         run: |
           ARGS=""
           if [ "${{ github.event_name }}" = "schedule" ]; then
