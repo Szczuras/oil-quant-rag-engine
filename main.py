@@ -183,6 +183,7 @@ class OilQuantOrchestrator:
 
         delivery_result: Optional[Dict[str, Any]] = None
         photo_delivery_result: Optional[Dict[str, Any]] = None
+        webhook_delivery_result: Optional[Dict[str, Any]] = None
         delivered = False
         if decision.should_alert:
             is_silent_heartbeat = bool(decision.reasons) and all(
@@ -215,6 +216,57 @@ class OilQuantOrchestrator:
                     )
                 except Exception as exc:
                     logger.warning("Telegram send_photo failed (%s); text report was still sent.", exc)
+
+        # Optional RopaBrief webhook delivery (non-blocking)
+        webhook_url = os.environ.get("ROPABRIEF_WEBHOOK_URL", "").strip()
+        webhook_token = os.environ.get("ROPABRIEF_WEBHOOK_TOKEN", "").strip()
+        if webhook_url and not self.notifier.dry_run:
+            try:
+                import requests as _requests
+
+                catalyst_dicts = [
+                    {
+                        "catalyst": getattr(c, "catalyst", None) or (c.get("catalyst") if isinstance(c, dict) else ""),
+                        "oil_impact": getattr(c, "oil_impact", None) or (c.get("oil_impact") if isinstance(c, dict) else "neutral"),
+                        "source": getattr(c, "source", None) or (c.get("source") if isinstance(c, dict) else ""),
+                        "text": getattr(c, "text", None) or (c.get("text") if isinstance(c, dict) else ""),
+                        "reason": getattr(c, "reason", None) or (c.get("reason") if isinstance(c, dict) else ""),
+                    }
+                    for c in scored_catalysts[:8]
+                ]
+                webhook_payload = {
+                    "market_date": market_date,
+                    "spot_price": spot_price,
+                    "market_snapshot": market_snapshot,
+                    "forecasts": {str(h): fc.to_dict() for h, fc in forecasts.items()},
+                    "scored_catalysts": catalyst_dicts,
+                    "aiCommentary": "\n".join(
+                        f"• {c['reason']}" for c in catalyst_dicts if c.get("reason")
+                    ),
+                }
+                headers = {"Authorization": f"Bearer {webhook_token}"} if webhook_token else {}
+                if chart_path is not None and chart_path.exists():
+                    with open(chart_path, "rb") as chart_fp:
+                        resp = _requests.post(
+                            webhook_url,
+                            headers=headers,
+                            data={"payload": json.dumps(webhook_payload)},
+                            files={"chart": ("latest_forecast.png", chart_fp, "image/png")},
+                            timeout=20,
+                        )
+                else:
+                    resp = _requests.post(
+                        webhook_url,
+                        headers={**headers, "Content-Type": "application/json"},
+                        json=webhook_payload,
+                        timeout=20,
+                    )
+                webhook_delivery_result = {"status_code": resp.status_code, "ok": resp.ok}
+                if not resp.ok:
+                    logger.warning("RopaBrief webhook returned %s: %s", resp.status_code, resp.text[:300])
+            except Exception as exc:
+                logger.warning("RopaBrief webhook delivery failed (%s); continuing.", exc)
+                webhook_delivery_result = {"ok": False, "error": str(exc)}
 
         run_id: Optional[int] = None
         if self.state_store is not None:
