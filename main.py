@@ -94,6 +94,22 @@ class OilQuantOrchestrator:
         run_backtest: bool = False,
     ) -> Dict[str, Any]:
         """Execute one end-to-end market + news + forecast + chart + alert cycle."""
+        # Pre-wake RopaBrief Render container in the background while market/news/chart run
+        pre_wake_url = os.environ.get("ROPABRIEF_WEBHOOK_URL", "").strip()
+        if pre_wake_url and "/api/" in pre_wake_url and not self.notifier.dry_run:
+            import threading as _threading
+            import requests as _requests
+
+            _health_target = pre_wake_url.split("/api/")[0].rstrip("/") + "/api/health"
+
+            def _bg_wake() -> None:
+                try:
+                    _requests.get(_health_target, timeout=60)
+                except Exception:
+                    pass
+
+            _threading.Thread(target=_bg_wake, daemon=True).start()
+
         market_df = self.market_processor.fetch_and_prepare_data()
         if market_df.empty:
             raise RuntimeError("Market data frame is empty; cannot generate forecast.")
@@ -299,8 +315,25 @@ class OilQuantOrchestrator:
                     "aiCommentary": "\n".join(commentary_lines),
                 }
                 headers = {"Authorization": f"Bearer {webhook_token}"} if webhook_token else {}
+
+                # Wake up Render free-tier container via /api/health before streaming multipart POST
+                health_url = (
+                    webhook_url.split("/api/")[0].rstrip("/") + "/api/health"
+                    if "/api/" in webhook_url
+                    else ""
+                )
+                if health_url:
+                    for _wake_attempt in range(12):
+                        try:
+                            wake_resp = _requests.get(health_url, timeout=15)
+                            if wake_resp.ok:
+                                break
+                        except _requests.RequestException:
+                            pass
+                        _time.sleep(6)
+
                 resp = None
-                for attempt in range(2):
+                for attempt in range(5):
                     try:
                         if chart_path is not None and chart_path.exists():
                             with open(chart_path, "rb") as chart_fp:
@@ -318,13 +351,23 @@ class OilQuantOrchestrator:
                                 json=webhook_payload,
                                 timeout=65,
                             )
-                        if resp.status_code < 500 or attempt == 1:
+                        if resp.status_code < 500 or attempt == 4:
                             break
-                        _time.sleep(5)
-                    except _requests.RequestException:
-                        if attempt == 1:
+                        logger.info(
+                            "RopaBrief webhook returned %s during wake-up (attempt %d/5); retrying in 10s...",
+                            resp.status_code,
+                            attempt + 1,
+                        )
+                        _time.sleep(10)
+                    except _requests.RequestException as req_exc:
+                        if attempt == 4:
                             raise
-                        _time.sleep(5)
+                        logger.info(
+                            "RopaBrief webhook request failed (%s) on attempt %d/5; retrying in 10s...",
+                            req_exc,
+                            attempt + 1,
+                        )
+                        _time.sleep(10)
 
                 assert resp is not None
                 webhook_delivery_result = {"status_code": resp.status_code, "ok": resp.ok}
