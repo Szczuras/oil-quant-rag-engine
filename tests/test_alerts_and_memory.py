@@ -488,3 +488,41 @@ def test_build_ropabrief_webhook_payload() -> None:
     assert "Prognoza ilościowa Oil Quant:" in payload["aiCommentary"]
     assert "Reżim makro i zmienność:" in payload["aiCommentary"]
     assert "Analogi historyczne (RAG):" in payload["aiCommentary"]
+
+
+def test_build_ropabrief_webhook_payload_ranks_and_dedups_fallbacks_and_backtest() -> None:
+    df = _make_market_df(n_days=40, seed=14)
+    details = OilMarketDataProcessor.build_webhook_market_details(df, history_days=30)
+    forecasts = [OilForecast(5, 0.58, -0.02, 0.015, 0.05, 72.0, 74.0, 76.5)]
+
+    dup_neutral_summary = "[keyword-fallback] Dane o zapasach ropy w USA — Wzmianka o stanach magazynowych ropy bez jednoznacznego impulsu."
+    catalysts = [
+        HeadlineCatalyst("EIA", "Generic EIA story A", "2026-11-20T12:00:00Z", "n1", "eia_inventory", "neutral", 0.45, 5, dup_neutral_summary),
+        HeadlineCatalyst("EIA", "Generic EIA story B", "2026-11-20T11:00:00Z", "n2", "eia_inventory", "neutral", 0.45, 5, dup_neutral_summary),
+        HeadlineCatalyst("OilPrice", "Gemini scored OPEC signal", "2026-11-20T10:00:00Z", "g1", "supply_cut", "bullish", 0.72, 5, "Cięcia OPEC+ — Ograniczenie podaży wspiera WTI."),
+    ]
+    bt = {
+        "as_of": "2026-11-20",
+        "train_window_days": 504,
+        "purge_days": 10,
+        "tx_cost_bps": 5.0,
+        "per_horizon": {
+            "5": {"horizon_days": 5, "num_predictions": 620, "directional_accuracy": 0.56, "coverage_80": 0.79, "mean_pinball_loss": 0.014, "sharpe_ratio": 0.85, "max_drawdown": -0.11, "tx_cost_bps": 5.0}
+        },
+    }
+
+    payload = build_ropabrief_webhook_payload(
+        market_date="2026-11-20",
+        spot_price=details["wti"]["price"],
+        market_snapshot=OilMarketDataProcessor.latest_market_snapshot(df),
+        market_details=details,
+        ordered_forecasts=forecasts,
+        scored_catalysts=catalysts,
+        market_analogs=[],
+        backtest_summary=bt,
+    )
+    # Gemini directional catalyst must rank first, and duplicate neutral fallback summary must appear only once
+    assert len(payload["scored_catalysts"]) == 2
+    assert payload["scored_catalysts"][0]["pl_title"] == "Cięcia OPEC+"
+    assert payload["backtest"]["as_of"] == "2026-11-20"
+    assert payload["backtest"]["per_horizon"]["5"]["coverage_80"] == 0.79

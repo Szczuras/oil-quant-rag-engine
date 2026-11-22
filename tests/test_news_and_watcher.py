@@ -233,3 +233,21 @@ def test_news_scorer_batch_prioritizes_oil_headlines_and_preserves_url() -> None
     assert scored[1].url == "https://example.com/cached"
     assert scored[2].catalyst == "supply_cut"
     assert scored[2].url == "https://example.com/opec"
+
+
+def test_news_scorer_eia_fallback_requires_oil_inventory_context() -> None:
+    scorer = OilNewsCatalystScorer(config=EngineConfig(gemini_api_key=None))
+
+    grid_story = scorer.score_headline(
+        "EIA Today in Energy",
+        "PJM, ERCOT, and SWPP all set peak load records this summer — EIA reported record electricity demand.",
+        "2026-11-20T12:00:00Z",
+    )
+    assert grid_story.catalyst == "noise"
+
+    oil_inv_story = scorer.score_headline(
+        "EIA Today in Energy",
+        "EIA reports US crude oil inventories steady at Cushing hub",
+        "2026-11-20T12:00:00Z",
+    )
+    assert oil_inv_story.catalyst == "eia_inventory"

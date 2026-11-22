@@ -51,6 +51,7 @@ def build_ropabrief_webhook_payload(
     ordered_forecasts: Sequence[OilForecast],
     scored_catalysts: Sequence[Any],
     market_analogs: Sequence[Any],
+    backtest_summary: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Assemble the enriched JSON payload expected by the RopaBrief dashboard webhook."""
     non_noise = [
@@ -58,14 +59,21 @@ def build_ropabrief_webhook_payload(
         for c in scored_catalysts
         if str(_get_item_attr(c, "catalyst", "")).lower() != "noise"
     ]
-    ordered_catalysts = sorted(
-        non_noise,
-        key=lambda c: float(_get_item_attr(c, "confidence", 0.0) or 0.0),
-        reverse=True,
-    )
+
+    def _catalyst_rank(c: Any) -> tuple[int, int, float]:
+        raw_reason = str(_get_item_attr(c, "reason", "") or "").strip()
+        is_fb = raw_reason.startswith("[keyword-fallback]")
+        impact = str(_get_item_attr(c, "oil_impact", "neutral") or "neutral").lower()
+        conf = float(_get_item_attr(c, "confidence", 0.0) or 0.0)
+        not_neutral_fallback = 0 if (is_fb and impact == "neutral") else 1
+        is_directional = 1 if impact in ("bullish", "bearish") else 0
+        return (not_neutral_fallback, is_directional, conf)
+
+    ordered_catalysts = sorted(non_noise, key=_catalyst_rank, reverse=True)
 
     catalyst_dicts: List[Dict[str, Any]] = []
     seen_keys: set[str] = set()
+    seen_neutral_fallback_summaries: set[str] = set()
     for c in ordered_catalysts:
         cat_name = str(_get_item_attr(c, "catalyst", "") or "")
         oil_impact = str(_get_item_attr(c, "oil_impact", "neutral") or "neutral")
@@ -86,6 +94,12 @@ def build_ropabrief_webhook_payload(
             pl_title, pl_summary = [p.strip() for p in clean_reason.split(" — ", 1)]
         else:
             pl_title, pl_summary = raw_title, clean_reason
+
+        if is_fallback and oil_impact.lower() == "neutral" and pl_summary:
+            summary_norm = pl_summary.lower()
+            if summary_norm in seen_neutral_fallback_summaries:
+                continue
+            seen_neutral_fallback_summaries.add(summary_norm)
 
         dedup_key = (
             (raw_title or pl_title or clean_reason).lower()
@@ -208,7 +222,7 @@ def build_ropabrief_webhook_payload(
 
     enriched_snapshot = {**market_snapshot, "brent_ret_1d_pct": brent_pct}
 
-    return {
+    payload: Dict[str, Any] = {
         "market_date": market_date,
         "spot_price": spot_price,
         "headline": f"{prefix} na ropie — Brent ${brent_px:.2f} / WTI ${wti_px:.2f}",
@@ -225,6 +239,9 @@ def build_ropabrief_webhook_payload(
             "series": series,
         },
     }
+    if backtest_summary:
+        payload["backtest"] = backtest_summary
+    return payload
 
 
 class OilQuantOrchestrator:
@@ -354,15 +371,51 @@ class OilQuantOrchestrator:
             horizons=self.config.horizons,
         )
 
-        # Optional purged walk-forward backtest
+        # Optional or weekly-cached purged walk-forward backtest
+        chart_out_dir = Path(self.config.db_path).parent if self.config.db_path else Path("data")
+        backtest_cache_path = chart_out_dir / "latest_backtest.json"
+        webhook_url = os.environ.get("ROPABRIEF_WEBHOOK_URL", "").strip()
+        webhook_token = os.environ.get("ROPABRIEF_WEBHOOK_TOKEN", "").strip()
+
         backtest_summary: Optional[Dict[str, Any]] = None
-        if run_backtest:
-            bt_res = self.backtester.run(market_df)
-            backtest_summary = bt_res.to_dict()
+        if not run_backtest and webhook_url and not self.notifier.dry_run and backtest_cache_path.exists():
+            try:
+                from datetime import date as _date
+
+                cached_bt = json.loads(backtest_cache_path.read_text(encoding="utf-8"))
+                cached_as_of = str(cached_bt.get("as_of", ""))
+                if cached_as_of and cached_bt.get("per_horizon"):
+                    age_days = (_date.fromisoformat(market_date) - _date.fromisoformat(cached_as_of)).days
+                    if abs(age_days) <= 7:
+                        backtest_summary = cached_bt
+            except Exception as exc:
+                logger.warning("Failed to read cached backtest (%s); will recompute.", exc)
+
+        should_compute_bt = run_backtest or (
+            backtest_summary is None and bool(webhook_url) and not self.notifier.dry_run
+        )
+        if should_compute_bt:
+            try:
+                bt_res = self.backtester.run(market_df)
+                backtest_summary = {
+                    **bt_res.to_dict(),
+                    "as_of": market_date,
+                    "train_window_days": int(self.config.backtest_train_window),
+                    "purge_days": int(self.config.backtest_purge_days),
+                    "tx_cost_bps": float(self.config.backtest_tx_cost_bps),
+                }
+                if self.use_state:
+                    backtest_cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    backtest_cache_path.write_text(
+                        json.dumps(backtest_summary, indent=2), encoding="utf-8"
+                    )
+            except Exception as exc:
+                if run_backtest:
+                    raise
+                logger.warning("Auto walk-forward backtest failed (%s); continuing without it.", exc)
 
         # Generate dark-mode WTI forecast chart
         ordered_forecasts = [forecasts[h] for h in sorted(forecasts.keys())]
-        chart_out_dir = Path(self.config.db_path).parent if self.config.db_path else Path("data")
         chart_target = chart_out_dir / "latest_forecast.png"
         chart_path: Optional[Path] = None
         try:
@@ -431,8 +484,6 @@ class OilQuantOrchestrator:
                     logger.warning("Telegram send_photo failed (%s); text report was still sent.", exc)
 
         # Optional RopaBrief webhook delivery (non-blocking)
-        webhook_url = os.environ.get("ROPABRIEF_WEBHOOK_URL", "").strip()
-        webhook_token = os.environ.get("ROPABRIEF_WEBHOOK_TOKEN", "").strip()
         if webhook_url and not self.notifier.dry_run:
             try:
                 import time as _time
@@ -452,6 +503,7 @@ class OilQuantOrchestrator:
                     ordered_forecasts=ordered_forecasts,
                     scored_catalysts=scored_catalysts,
                     market_analogs=regime_context.market_analogs,
+                    backtest_summary=backtest_summary,
                 )
                 headers = {"Authorization": f"Bearer {webhook_token}"} if webhook_token else {}
 

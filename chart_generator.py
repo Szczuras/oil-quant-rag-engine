@@ -116,9 +116,9 @@ def generate_forecast_chart(
     sma_color = "#818CF8"
 
     primary_p_up = _get_fc_field(sorted_fcs[0], "p_up") if sorted_fcs else 0.5
-    if primary_p_up >= 0.53:
+    if primary_p_up >= 0.55:
         fc_color = "#22C55E"
-    elif primary_p_up <= 0.47:
+    elif primary_p_up <= 0.45:
         fc_color = "#F43F5E"
     else:
         fc_color = "#F59E0B"
@@ -132,7 +132,7 @@ def generate_forecast_chart(
     y_floor = y_min - span * 0.16
     y_ceil = y_max + span * 0.28
 
-    fig, ax = plt.subplots(figsize=(11.0, 6.2), dpi=160)
+    fig, ax = plt.subplots(figsize=(10.5, 5.9), dpi=135)
     fig.patch.set_facecolor(bg_color)
     ax.set_facecolor(bg_color)
 
@@ -428,6 +428,6 @@ def generate_forecast_chart(
     legend.get_frame().set_alpha(0.90)
 
     fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.91])
-    fig.savefig(target_path, dpi=160, facecolor=bg_color)
+    fig.savefig(target_path, dpi=135, facecolor=bg_color)
     plt.close(fig)
     return target_path

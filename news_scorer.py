@@ -487,7 +487,28 @@ class OilNewsCatalystScorer:
                 )
 
         # Secondary broad oil-topic check before defaulting to noise
-        if any(tok in lower for tok in ("eia", "api inventory", "crude stocks")):
+        explicit_inventory_terms = (
+            "api inventory",
+            "crude stocks",
+            "crude inventories",
+            "oil inventories",
+            "oil stocks",
+            "petroleum status",
+        )
+        inventory_context_terms = (
+            "inventory",
+            "inventories",
+            "stockpile",
+            "stockpiles",
+            "stocks",
+            "cushing",
+            "spr",
+            "storage",
+        )
+        if any(self._matches_keyword(lower, tok) for tok in explicit_inventory_terms) or (
+            self._matches_keyword(lower, "eia")
+            and any(self._matches_keyword(lower, ctx) for ctx in inventory_context_terms)
+        ):
             return HeadlineCatalyst(
                 source=source,
                 text=text,
@@ -500,7 +521,7 @@ class OilNewsCatalystScorer:
                 reason="[keyword-fallback] Dane o zapasach ropy w USA — Wzmianka o stanach magazynowych ropy bez jednoznacznego impulsu dla kierunku cen.",
                 url=url,
             )
-        if any(tok in lower for tok in ("opec", "brent", "wti", "crude oil")):
+        if any(self._matches_keyword(lower, tok) for tok in ("opec", "brent", "wti", "crude oil")):
             return HeadlineCatalyst(
                 source=source,
                 text=text,
