@@ -402,6 +402,7 @@ def generate_forecast_chart(
         fontweight="bold",
         ha="left",
         va="bottom",
+        parse_math=False,
     )
     ax.text(
         0.0,
@@ -412,6 +413,7 @@ def generate_forecast_chart(
         fontsize=9.2,
         ha="left",
         va="bottom",
+        parse_math=False,
     )
 
     legend = ax.legend(
@@ -425,7 +427,7 @@ def generate_forecast_chart(
     )
     legend.get_frame().set_alpha(0.90)
 
-    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.88])
+    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.91])
     fig.savefig(target_path, dpi=160, facecolor=bg_color)
     plt.close(fig)
     return target_path
