@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from config import EngineConfig, HeadlineCatalyst, compute_headline_hash
-from news_ingestor import OilNewsIngestor, parse_utc_timestamp, strip_html
+from news_ingestor import OilNewsIngestor, RawHeadline, parse_utc_timestamp, strip_html
 from news_scorer import OilNewsCatalystScorer
 
 
@@ -181,3 +181,55 @@ def test_news_scorer_fallback_on_error_and_no_api_key(monkeypatch: pytest.Monkey
     assert noise.catalyst == "noise"
     assert noise.oil_impact == "neutral"
     assert " — " in noise.reason
+
+
+def test_news_scorer_batch_prioritizes_oil_headlines_and_preserves_url() -> None:
+    gemini_json = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": '{"catalyst": "supply_cut", "oil_impact": "bullish", "confidence": 0.85, "horizon": 5, "reason": "Cięcia OPEC+ — Ograniczenie wydobycia wspiera ceny ropy."}'
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    session = MagicMock(spec=requests.Session)
+    session.post.return_value = _mock_response(json_data=gemini_json)
+
+    cached_no_url = HeadlineCatalyst(
+        source="EIA",
+        text="Cached EIA report",
+        published_ts="2025-05-15T10:00:00Z",
+        headline_hash=compute_headline_hash("Cached EIA report"),
+        catalyst="eia_inventory",
+        oil_impact="neutral",
+        confidence=0.6,
+        horizon=5,
+        reason="Zapasy ropy w USA — Stabilne stany magazynowe.",
+    )
+
+    scorer = OilNewsCatalystScorer(
+        config=EngineConfig(gemini_api_key="fake-key"),
+        cache_lookup=lambda h: cached_no_url if h == cached_no_url.headline_hash else None,
+        session=session,
+    )
+
+    headlines = [
+        RawHeadline("Feed", "Tech conference opens in Berlin", "2025-05-15T14:00:00Z", compute_headline_hash("Tech conference opens in Berlin"), "https://example.com/tech"),
+        RawHeadline("EIA", "Cached EIA report", "2025-05-15T13:00:00Z", cached_no_url.headline_hash, "https://example.com/cached"),
+        RawHeadline("OilPrice", "OPEC+ considers steeper crude oil output cuts", "2025-05-15T12:00:00Z", compute_headline_hash("OPEC+ considers steeper crude oil output cuts"), "https://example.com/opec"),
+    ]
+
+    scored = scorer.score_batch(headlines, max_gemini_calls=1)
+    assert len(scored) == 3
+    # Gemini budget (1 call) went to the oil-relevant uncached item at index 2, not index 0
+    assert session.post.call_count == 1
+    assert scored[0].catalyst == "noise"
+    assert scored[0].url == "https://example.com/tech"
+    assert scored[1].url == "https://example.com/cached"
+    assert scored[2].catalyst == "supply_cut"
+    assert scored[2].url == "https://example.com/opec"

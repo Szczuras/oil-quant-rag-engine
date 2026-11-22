@@ -363,3 +363,22 @@ def test_forecaster_cold_start_live_news_catalyst_tilt() -> None:
         assert bull_preds[h].p50_price >= base_preds[h].p50_price >= bear_preds[h].p50_price
         assert bull_preds[h].p90_ret > base_preds[h].p90_ret > bear_preds[h].p90_ret
 
+
+def test_build_webhook_market_details_and_quotes_meta() -> None:
+    proc = OilMarketDataProcessor()
+    df = proc.prepare_features(_make_synthetic_asset_frames(n_days=120, seed=77))
+    assert "wti_high" in proc.latest_quotes_meta
+    assert "brent_high" in proc.latest_quotes_meta
+
+    details = OilMarketDataProcessor.build_webhook_market_details(
+        df, quotes_meta=proc.latest_quotes_meta, history_days=30
+    )
+    assert len(details["series"]) == 30
+    assert "date" in details["series"][-1]
+    assert "label" in details["series"][-1]
+    assert details["brent"]["price"] > 0
+    assert details["brent"]["high"] >= details["brent"]["low"]
+    assert details["wti"]["high"] >= details["wti"]["low"]
+    assert "rsi_14" in details["macro"]
+    assert "realized_vol_20d_pct" in details["macro"]
+

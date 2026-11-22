@@ -88,6 +88,7 @@ class HeadlineCatalyst:
     confidence: float
     horizon: int
     reason: str
+    url: str = ""
 
     def __post_init__(self) -> None:
         if self.catalyst not in VALID_CATALYSTS:

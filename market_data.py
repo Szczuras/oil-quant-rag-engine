@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -48,6 +49,7 @@ class OilMarketDataProcessor:
 
     def __init__(self, config: EngineConfig | None = None) -> None:
         self.config = config or EngineConfig()
+        self.latest_quotes_meta: dict[str, float] = {}
 
     def fetch_and_prepare_data(
         self,
@@ -221,6 +223,47 @@ class OilMarketDataProcessor:
         required = ["close"] + self.FEATURE_COLUMNS
         df = df.dropna(subset=required).copy()
         df.index.name = "date"
+
+        quotes_meta: dict[str, float] = {}
+        if not df.empty:
+            last_dt = df.index[-1]
+            if last_dt in wti.index:
+                if "High" in wti.columns:
+                    wti_high = float(wti.loc[last_dt, "High"])
+                    if np.isfinite(wti_high) and wti_high > 0:
+                        quotes_meta["wti_high"] = wti_high
+                if "Low" in wti.columns:
+                    wti_low = float(wti.loc[last_dt, "Low"])
+                    if np.isfinite(wti_low) and wti_low > 0:
+                        quotes_meta["wti_low"] = wti_low
+
+            brent_raw = asset_frames.get(self.config.brent_asset)
+            if brent_raw is not None and not brent_raw.empty:
+                brent_norm = self._normalize_ohlcv(brent_raw)
+                if "High" in brent_norm.columns:
+                    bh_series = brent_norm["High"].astype(float).reindex(idx).ffill(limit=3)
+                    bh = float(bh_series.loc[last_dt]) if last_dt in bh_series.index else float("nan")
+                    if np.isfinite(bh) and bh > 0:
+                        quotes_meta["brent_high"] = bh
+                if "Low" in brent_norm.columns:
+                    bl_series = brent_norm["Low"].astype(float).reindex(idx).ffill(limit=3)
+                    bl = float(bl_series.loc[last_dt]) if last_dt in bl_series.index else float("nan")
+                    if np.isfinite(bl) and bl > 0:
+                        quotes_meta["brent_low"] = bl
+
+            brent_series = df["close"] - df["wti_brent_spread"]
+            wti_now = float(df["close"].iloc[-1])
+            brent_now = float(brent_series.iloc[-1])
+            if len(df) >= 2:
+                wti_prev = float(df["close"].iloc[-2])
+                brent_prev = float(brent_series.iloc[-2])
+                if np.isfinite(wti_prev) and wti_prev > 0:
+                    quotes_meta["wti_change_usd"] = wti_now - wti_prev
+                if np.isfinite(brent_prev) and brent_prev > 0:
+                    quotes_meta["brent_change_usd"] = brent_now - brent_prev
+                    quotes_meta["brent_ret_1d_pct"] = ((brent_now / brent_prev) - 1.0) * 100.0
+        self.latest_quotes_meta = quotes_meta
+
         return df
 
     @staticmethod
@@ -325,4 +368,113 @@ class OilMarketDataProcessor:
             "dxy_ret_5d_pct": float(dxy_ret_5d_pct),
             "realized_vol_20d": float(realized_vol_20d),
             "vol_ratio_5_20": float(vol_ratio_5_20),
+        }
+
+    @staticmethod
+    def build_webhook_market_details(
+        df: pd.DataFrame,
+        quotes_meta: dict[str, float] | None = None,
+        history_days: int = 30,
+    ) -> dict[str, Any]:
+        """Build enriched Brent/WTI quote cards, 30-day chart series, and macro metrics for RopaBrief."""
+        if df is None or df.empty:
+            return {"brent": {}, "wti": {}, "series": [], "macro": {}}
+
+        months_pl = (
+            "sty", "lut", "mar", "kwi", "maj", "cze",
+            "lip", "sie", "wrz", "paź", "lis", "gru",
+        )
+        meta = quotes_meta or {}
+        last = df.iloc[-1]
+
+        def _val(col: str, default: float = 0.0) -> float:
+            if col not in df.columns:
+                return default
+            v = float(last[col])
+            return v if np.isfinite(v) else default
+
+        wti_series = df["close"].astype(float)
+        spread_series = (
+            df["wti_brent_spread"].astype(float)
+            if "wti_brent_spread" in df.columns
+            else pd.Series(0.0, index=df.index)
+        )
+        brent_series = wti_series - spread_series
+
+        wti_price = float(wti_series.iloc[-1])
+        brent_price = float(brent_series.iloc[-1])
+
+        if len(df) >= 2 and float(wti_series.iloc[-2]) > 0:
+            prev_wti = float(wti_series.iloc[-2])
+            wti_change_usd = round(wti_price - prev_wti, 2)
+            wti_change_pct = round(((wti_price / prev_wti) - 1.0) * 100.0, 2)
+        else:
+            wti_change_usd = 0.0
+            wti_change_pct = 0.0
+
+        if len(df) >= 2 and float(brent_series.iloc[-2]) > 0:
+            prev_brent = float(brent_series.iloc[-2])
+            brent_change_usd = round(brent_price - prev_brent, 2)
+            brent_change_pct = round(((brent_price / prev_brent) - 1.0) * 100.0, 2)
+        else:
+            brent_change_usd = 0.0
+            brent_change_pct = 0.0
+
+        wti_info: dict[str, float] = {
+            "price": round(wti_price, 2),
+            "changeUsd": wti_change_usd,
+            "changePct": wti_change_pct,
+        }
+        if np.isfinite(meta.get("wti_high", float("nan"))):
+            wti_info["high"] = round(float(meta["wti_high"]), 2)
+        if np.isfinite(meta.get("wti_low", float("nan"))):
+            wti_info["low"] = round(float(meta["wti_low"]), 2)
+
+        brent_info: dict[str, float] = {
+            "price": round(brent_price, 2),
+            "changeUsd": brent_change_usd,
+            "changePct": brent_change_pct,
+        }
+        if np.isfinite(meta.get("brent_high", float("nan"))):
+            brent_info["high"] = round(float(meta["brent_high"]), 2)
+        if np.isfinite(meta.get("brent_low", float("nan"))):
+            brent_info["low"] = round(float(meta["brent_low"]), 2)
+
+        tail_n = max(1, int(history_days))
+        tail_df = df.tail(tail_n)
+        tail_brent = brent_series.tail(tail_n)
+        series: list[dict[str, Any]] = []
+        for dt, b_val, w_val in zip(tail_df.index, tail_brent, tail_df["close"]):
+            if not (np.isfinite(b_val) and np.isfinite(w_val)):
+                continue
+            ts = pd.Timestamp(dt)
+            series.append(
+                {
+                    "date": ts.strftime("%Y-%m-%d"),
+                    "label": f"{ts.day} {months_pl[ts.month - 1]}",
+                    "brent": round(float(b_val), 2),
+                    "wti": round(float(w_val), 2),
+                }
+            )
+
+        if len(df) >= 6 and float(wti_series.iloc[-6]) > 0:
+            ret_5d_pct = round(((wti_price / float(wti_series.iloc[-6])) - 1.0) * 100.0, 2)
+        else:
+            ret_5d_pct = round(_val("ret_5d", 0.0) * 100.0, 2)
+
+        macro: dict[str, float] = {
+            "rsi_14": round(_val("rsi_14", 50.0), 1),
+            "dxy_ret_5d_pct": round(_val("dxy_ret_5d", 0.0) * 100.0, 2),
+            "realized_vol_20d_pct": round(_val("realized_vol_20d", 0.0) * 100.0, 1),
+            "vol_ratio_5_20": round(_val("vol_ratio_5_20", 1.0), 2),
+            "ret_5d_pct": ret_5d_pct,
+            "ret_20d_pct": round(_val("ret_20d", 0.0) * 100.0, 2),
+            "spread_zscore_20d": round(_val("wti_brent_spread_zscore_20d", 0.0), 2),
+        }
+
+        return {
+            "brent": brent_info,
+            "wti": wti_info,
+            "series": series,
+            "macro": macro,
         }

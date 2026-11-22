@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+from dataclasses import replace
 from typing import Any, Callable, Sequence
 
 import requests
@@ -204,6 +205,33 @@ _KEYWORD_RULES: list[tuple[str, str, float, int, tuple[str, ...], str]] = [
 ]
 
 
+_OIL_PRIORITY_TERMS: tuple[str, ...] = (
+    "crude",
+    "oil",
+    "wti",
+    "brent",
+    "opec",
+    "eia",
+    "inventory",
+    "stockpile",
+    "refinery",
+    "hormuz",
+    "sanction",
+    "pipeline",
+    "tanker",
+    "cushing",
+    "dollar",
+    "fed",
+    "china",
+    "demand",
+    "supply",
+    "barrel",
+    "petrol",
+    "diesel",
+    "energy",
+)
+
+
 class OilNewsCatalystScorer:
     """Scores oil-market headlines using Gemini REST API with cache and keyword fallback."""
 
@@ -217,12 +245,18 @@ class OilNewsCatalystScorer:
         self.cache_lookup = cache_lookup
         self.session = session or requests.Session()
 
+    @staticmethod
+    def _is_oil_relevant(text: str) -> bool:
+        lower = text.lower()
+        return any(term in lower for term in _OIL_PRIORITY_TERMS)
+
     def score_headline(
         self,
         source: str,
         text: str,
         published_ts: str,
         headline_hash: str | None = None,
+        url: str = "",
     ) -> HeadlineCatalyst:
         """Score a single headline, checking cache first, then Gemini API or keyword fallback."""
         h_hash = headline_hash or compute_headline_hash(text)
@@ -230,6 +264,8 @@ class OilNewsCatalystScorer:
         if self.cache_lookup is not None:
             cached = self.cache_lookup(h_hash)
             if cached is not None:
+                if not getattr(cached, "url", "") and url:
+                    return replace(cached, url=url)
                 return cached
 
         api_key = self.config.gemini_api_key or os.environ.get("GEMINI_API_KEY")
@@ -241,6 +277,7 @@ class OilNewsCatalystScorer:
                     published_ts=published_ts,
                     headline_hash=h_hash,
                     api_key=api_key,
+                    url=url,
                 )
             except Exception as exc:
                 logger.warning("Gemini scoring failed (%s); falling back to keyword rules.", exc)
@@ -252,56 +289,73 @@ class OilNewsCatalystScorer:
             text=text,
             published_ts=published_ts,
             headline_hash=h_hash,
+            url=url,
         )
 
     def score_batch(
         self, headlines: Sequence[RawHeadline | dict[str, Any]], max_gemini_calls: int = 8
     ) -> list[HeadlineCatalyst]:
-        """Score a sequence of RawHeadline objects or headline dicts, capping uncached Gemini calls to avoid 429s."""
-        scored: list[HeadlineCatalyst] = []
-        gemini_calls = 0
+        """Score headlines, prioritizing oil-relevant uncached items for the Gemini call budget."""
         api_key = self.config.gemini_api_key or os.environ.get("GEMINI_API_KEY")
+        parsed_items: list[tuple[str, str, str, str, str]] = []
+        results: list[HeadlineCatalyst | None] = [None] * len(headlines)
+        uncached_indices: list[int] = []
 
-        for item in headlines:
+        for idx, item in enumerate(headlines):
             if isinstance(item, RawHeadline):
-                source, text, pub_ts, h_hash = (
+                source, text, pub_ts, h_hash, item_url = (
                     item.source,
                     item.text,
                     item.published_ts,
                     item.headline_hash,
+                    item.url,
                 )
             else:
                 source = str(item.get("source", "unknown"))
                 text = str(item["text"])
                 pub_ts = str(item.get("published_ts", ""))
                 h_hash = item.get("headline_hash") or compute_headline_hash(text)
+                item_url = str(item.get("url", "") or "")
+            parsed_items.append((source, text, pub_ts, h_hash, item_url))
 
             if self.cache_lookup is not None:
                 cached = self.cache_lookup(h_hash)
                 if cached is not None:
-                    scored.append(cached)
-                    continue
-
-            if api_key and gemini_calls < max_gemini_calls:
-                gemini_calls += 1
-                scored.append(
-                    self.score_headline(
-                        source=source,
-                        text=text,
-                        published_ts=pub_ts,
-                        headline_hash=h_hash,
+                    results[idx] = (
+                        replace(cached, url=item_url)
+                        if not getattr(cached, "url", "") and item_url
+                        else cached
                     )
+                    continue
+            uncached_indices.append(idx)
+
+        gemini_indices: set[int] = set()
+        if api_key and max_gemini_calls > 0:
+            priority_uncached = [i for i in uncached_indices if self._is_oil_relevant(parsed_items[i][1])]
+            priority_set = set(priority_uncached)
+            other_uncached = [i for i in uncached_indices if i not in priority_set]
+            gemini_indices.update((priority_uncached + other_uncached)[:max_gemini_calls])
+
+        for idx in uncached_indices:
+            source, text, pub_ts, h_hash, item_url = parsed_items[idx]
+            if idx in gemini_indices:
+                results[idx] = self.score_headline(
+                    source=source,
+                    text=text,
+                    published_ts=pub_ts,
+                    headline_hash=h_hash,
+                    url=item_url,
                 )
             else:
-                scored.append(
-                    self._score_with_keywords(
-                        source=source,
-                        text=text,
-                        published_ts=pub_ts,
-                        headline_hash=h_hash,
-                    )
+                results[idx] = self._score_with_keywords(
+                    source=source,
+                    text=text,
+                    published_ts=pub_ts,
+                    headline_hash=h_hash,
+                    url=item_url,
                 )
-        return scored
+
+        return [r for r in results if r is not None]
 
     def _score_with_gemini(
         self,
@@ -310,8 +364,9 @@ class OilNewsCatalystScorer:
         published_ts: str,
         headline_hash: str,
         api_key: str,
+        url: str = "",
     ) -> HeadlineCatalyst:
-        url = _GEMINI_ENDPOINT.format(model=self.config.gemini_model)
+        endpoint_url = _GEMINI_ENDPOINT.format(model=self.config.gemini_model)
         payload = {
             "systemInstruction": {"parts": [{"text": _SYSTEM_PROMPT}]},
             "contents": [
@@ -357,7 +412,7 @@ class OilNewsCatalystScorer:
             },
         }
         resp = self.session.post(
-            url,
+            endpoint_url,
             params={"key": api_key},
             json=payload,
             timeout=self.config.gemini_timeout_sec,
@@ -404,6 +459,7 @@ class OilNewsCatalystScorer:
             confidence=confidence,
             horizon=horizon,
             reason=reason,
+            url=url,
         )
 
     def _score_with_keywords(
@@ -412,6 +468,7 @@ class OilNewsCatalystScorer:
         text: str,
         published_ts: str,
         headline_hash: str,
+        url: str = "",
     ) -> HeadlineCatalyst:
         lower = text.lower()
         for catalyst, impact, conf, horizon, keywords, reason in _KEYWORD_RULES:
@@ -426,6 +483,7 @@ class OilNewsCatalystScorer:
                     confidence=conf,
                     horizon=horizon,
                     reason=f"[keyword-fallback] {reason}",
+                    url=url,
                 )
 
         # Secondary broad oil-topic check before defaulting to noise
@@ -440,6 +498,7 @@ class OilNewsCatalystScorer:
                 confidence=0.45,
                 horizon=5,
                 reason="[keyword-fallback] Dane o zapasach ropy w USA — Wzmianka o stanach magazynowych ropy bez jednoznacznego impulsu dla kierunku cen.",
+                url=url,
             )
         if any(tok in lower for tok in ("opec", "brent", "wti", "crude oil")):
             return HeadlineCatalyst(
@@ -452,6 +511,7 @@ class OilNewsCatalystScorer:
                 confidence=0.35,
                 horizon=5,
                 reason="[keyword-fallback] Sytuacja na rynku ropy — Ogólna informacja z sektora energetycznego bez wyraźnego wpływu na ceny ropy.",
+                url=url,
             )
 
         return HeadlineCatalyst(
@@ -464,6 +524,7 @@ class OilNewsCatalystScorer:
             confidence=0.25,
             horizon=self.config.horizons[0] if self.config.horizons else 5,
             reason="[keyword-fallback] Wiadomość rynkowa bez wpływu na ropę — Brak czynników zmieniających krótkoterminowy bilans popytu i podaży ropy.",
+            url=url,
         )
 
     @staticmethod

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,7 +21,7 @@ from config import EngineConfig, HeadlineCatalyst, compute_headline_hash
 from chart_generator import generate_forecast_chart
 import chart_generator
 from forecaster import OilForecast, OilQuantForecaster
-from main import OilQuantOrchestrator
+from main import OilQuantOrchestrator, build_ropabrief_webhook_payload
 from market_data import OilMarketDataProcessor
 from notifier import AlertPolicy, TelegramNotifier, escape_markdown, format_alert_message
 from regime_memory import RegimeRetriever
@@ -384,3 +385,106 @@ def test_telegram_notifier_plain_text_fallback_on_400_parse_error() -> None:
     assert session.post.call_count == 2
     second_payload = session.post.call_args_list[1].kwargs["json"]
     assert "parse_mode" not in second_payload
+
+
+def test_state_store_migrates_legacy_headlines_and_persists_url(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE headlines (
+            headline_hash TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            text TEXT NOT NULL,
+            published_ts TEXT NOT NULL,
+            catalyst TEXT NOT NULL,
+            oil_impact TEXT NOT NULL,
+            confidence REAL NOT NULL,
+            horizon INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            cached_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO headlines VALUES (
+            'h_legacy', 'EIA', 'Legacy headline', '2025-05-01T00:00:00Z',
+            'eia_inventory', 'bullish', 0.8, 5, 'Legacy reason', '2025-05-01T00:00:00Z'
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    with EngineStateStore(db_path) as store:
+        legacy = store.get_cached_catalyst("h_legacy")
+        assert legacy is not None
+        assert legacy.url == ""
+
+        updated = HeadlineCatalyst(
+            source="OilPrice",
+            text="New headline",
+            published_ts="2025-05-15T12:00:00Z",
+            headline_hash="h_new",
+            catalyst="supply_cut",
+            oil_impact="bullish",
+            confidence=0.88,
+            horizon=5,
+            reason="Cięcie OPEC+ — Wspiera notowania.",
+            url="https://example.com/new-headline",
+        )
+        store.upsert_catalyst(updated)
+        loaded = store.get_cached_catalyst("h_new")
+        assert loaded is not None
+        assert loaded.url == "https://example.com/new-headline"
+
+
+def test_build_ropabrief_webhook_payload() -> None:
+    df = _make_market_df(n_days=40, seed=12)
+    details = OilMarketDataProcessor.build_webhook_market_details(
+        df,
+        quotes_meta={"wti_high": 80.5, "wti_low": 78.2, "brent_high": 84.5, "brent_low": 82.0},
+        history_days=30,
+    )
+    forecasts = [
+        OilForecast(5, 0.65, -0.02, 0.02, 0.06, 77.5, 80.8, 84.0),
+        OilForecast(10, 0.70, -0.03, 0.035, 0.08, 76.9, 82.0, 85.5),
+    ]
+    catalysts = [
+        HeadlineCatalyst(
+            source="OilPrice",
+            text="OPEC+ output hike weighs on market — Producers signal higher quotas.",
+            published_ts="2026-11-20T14:00:00Z",
+            headline_hash="c1",
+            catalyst="supply_glut",
+            oil_impact="bearish",
+            confidence=0.76,
+            horizon=10,
+            reason="[keyword-fallback] Wzrost produkcji i ryzyko nadpodaży ropy — Zwiększenie wydobycia pcha ceny w dół.",
+            url="https://oilprice.com/article-1",
+        )
+    ]
+    analogs = [{"date": "2024-06-10", "similarity": 0.84, "close": 78.5, "forward_returns": {5: 0.024}}]
+
+    payload = build_ropabrief_webhook_payload(
+        market_date="2026-11-20",
+        spot_price=details["wti"]["price"],
+        market_snapshot=OilMarketDataProcessor.latest_market_snapshot(df),
+        market_details=details,
+        ordered_forecasts=forecasts,
+        scored_catalysts=catalysts,
+        market_analogs=analogs,
+    )
+    assert payload["market_date"] == "2026-11-20"
+    assert len(payload["chart"]["series"]) == 30
+    assert payload["brent"]["high"] == 84.5
+    assert payload["wti"]["low"] == 78.2
+    assert len(payload["scored_catalysts"]) == 1
+    assert payload["scored_catalysts"][0]["url"] == "https://oilprice.com/article-1"
+    assert payload["scored_catalysts"][0]["is_fallback"] is True
+    assert payload["scored_catalysts"][0]["raw_title"] == "OPEC+ output hike weighs on market"
+    assert "Przebieg sesji:" in payload["aiCommentary"]
+    assert "Prognoza ilościowa Oil Quant:" in payload["aiCommentary"]
+    assert "Reżim makro i zmienność:" in payload["aiCommentary"]
+    assert "Analogi historyczne (RAG):" in payload["aiCommentary"]

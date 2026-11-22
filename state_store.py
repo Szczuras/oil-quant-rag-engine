@@ -40,6 +40,7 @@ class EngineStateStore:
                     confidence REAL NOT NULL,
                     horizon INTEGER NOT NULL,
                     reason TEXT NOT NULL,
+                    url TEXT NOT NULL DEFAULT '',
                     cached_at TEXT NOT NULL
                 );
 
@@ -64,6 +65,10 @@ class EngineStateStore:
                 ON runs (delivered, run_id DESC);
                 """
             )
+            try:
+                self._conn.execute("ALTER TABLE headlines ADD COLUMN url TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""
@@ -81,6 +86,7 @@ class EngineStateStore:
 
     @staticmethod
     def _row_to_catalyst(row: sqlite3.Row) -> HeadlineCatalyst:
+        url = row["url"] if "url" in row.keys() else ""
         return HeadlineCatalyst(
             source=row["source"],
             text=row["text"],
@@ -91,6 +97,7 @@ class EngineStateStore:
             confidence=float(row["confidence"]),
             horizon=int(row["horizon"]),
             reason=row["reason"],
+            url=url or "",
         )
 
     def get_cached_catalyst(self, headline_hash: str) -> HeadlineCatalyst | None:
@@ -98,7 +105,7 @@ class EngineStateStore:
         cur = self._conn.execute(
             """
             SELECT headline_hash, source, text, published_ts,
-                   catalyst, oil_impact, confidence, horizon, reason
+                   catalyst, oil_impact, confidence, horizon, reason, url
             FROM headlines
             WHERE headline_hash = ?
             """,
@@ -127,6 +134,7 @@ class EngineStateStore:
                 float(c.confidence),
                 int(c.horizon),
                 c.reason,
+                str(getattr(c, "url", "") or ""),
                 now,
             )
             for c in catalysts
@@ -136,9 +144,9 @@ class EngineStateStore:
                 """
                 INSERT INTO headlines (
                     headline_hash, source, text, published_ts,
-                    catalyst, oil_impact, confidence, horizon, reason, cached_at
+                    catalyst, oil_impact, confidence, horizon, reason, url, cached_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(headline_hash) DO UPDATE SET
                     source = excluded.source,
                     text = excluded.text,
@@ -148,6 +156,7 @@ class EngineStateStore:
                     confidence = excluded.confidence,
                     horizon = excluded.horizon,
                     reason = excluded.reason,
+                    url = CASE WHEN excluded.url != '' THEN excluded.url ELSE headlines.url END,
                     cached_at = excluded.cached_at
                 """,
                 rows,
@@ -164,7 +173,7 @@ class EngineStateStore:
             cur = self._conn.execute(
                 """
                 SELECT headline_hash, source, text, published_ts,
-                       catalyst, oil_impact, confidence, horizon, reason
+                       catalyst, oil_impact, confidence, horizon, reason, url
                 FROM headlines
                 WHERE published_ts < ?
                 ORDER BY published_ts DESC
@@ -176,7 +185,7 @@ class EngineStateStore:
             cur = self._conn.execute(
                 """
                 SELECT headline_hash, source, text, published_ts,
-                       catalyst, oil_impact, confidence, horizon, reason
+                       catalyst, oil_impact, confidence, horizon, reason, url
                 FROM headlines
                 ORDER BY published_ts DESC
                 LIMIT ?

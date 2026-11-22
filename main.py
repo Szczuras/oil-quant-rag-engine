@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -18,6 +19,7 @@ from market_data import OilMarketDataProcessor
 from news_ingestor import OilNewsIngestor
 from news_scorer import OilNewsCatalystScorer
 from notifier import (
+    _CATALYST_LABELS,
     AlertDecision,
     AlertPolicy,
     TelegramNotifier,
@@ -28,6 +30,201 @@ from regime_memory import RegimeContext, RegimeRetriever
 from state_store import EngineStateStore
 
 logger = logging.getLogger("oil_quant.main")
+
+
+def _clean_diagnostic_prefix(value: Any) -> str:
+    return re.sub(r"^\[[^\]]+\]\s*", "", str(value or "")).strip()
+
+
+def _get_item_attr(obj: Any, key: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def build_ropabrief_webhook_payload(
+    *,
+    market_date: str,
+    spot_price: float,
+    market_snapshot: Dict[str, Any],
+    market_details: Dict[str, Any],
+    ordered_forecasts: Sequence[OilForecast],
+    scored_catalysts: Sequence[Any],
+    market_analogs: Sequence[Any],
+) -> Dict[str, Any]:
+    """Assemble the enriched JSON payload expected by the RopaBrief dashboard webhook."""
+    non_noise = [
+        c
+        for c in scored_catalysts
+        if str(_get_item_attr(c, "catalyst", "")).lower() != "noise"
+    ]
+    ordered_catalysts = sorted(
+        non_noise,
+        key=lambda c: float(_get_item_attr(c, "confidence", 0.0) or 0.0),
+        reverse=True,
+    )
+
+    catalyst_dicts: List[Dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for c in ordered_catalysts:
+        cat_name = str(_get_item_attr(c, "catalyst", "") or "")
+        oil_impact = str(_get_item_attr(c, "oil_impact", "neutral") or "neutral")
+        source = str(_get_item_attr(c, "source", "") or "")
+        url = str(_get_item_attr(c, "url", "") or "").strip()
+        confidence = float(_get_item_attr(c, "confidence", 0.0) or 0.0)
+        horizon = int(_get_item_attr(c, "horizon", 5) or 5)
+
+        raw_text = str(_get_item_attr(c, "text", "") or "")
+        raw_reason = str(_get_item_attr(c, "reason", "") or "")
+        is_fallback = raw_reason.strip().startswith("[keyword-fallback]")
+
+        clean_text = _clean_diagnostic_prefix(raw_text)
+        clean_reason = _clean_diagnostic_prefix(raw_reason)
+        raw_title = clean_text.split(" — ", 1)[0].strip() if clean_text else ""
+
+        if " — " in clean_reason:
+            pl_title, pl_summary = [p.strip() for p in clean_reason.split(" — ", 1)]
+        else:
+            pl_title, pl_summary = raw_title, clean_reason
+
+        dedup_key = (
+            (raw_title or pl_title or clean_reason).lower()
+            if is_fallback
+            else (pl_title or clean_reason or raw_title).lower()
+        )
+        if not dedup_key or dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        catalyst_dicts.append(
+            {
+                "catalyst": cat_name,
+                "category": _CATALYST_LABELS.get(cat_name.lower(), cat_name),
+                "oil_impact": oil_impact,
+                "source": source,
+                "url": url,
+                "confidence": round(confidence, 2),
+                "horizon": horizon,
+                "is_fallback": is_fallback,
+                "raw_title": raw_title,
+                "pl_title": pl_title,
+                "pl_summary": pl_summary,
+                "text": clean_text,
+                "reason": clean_reason,
+            }
+        )
+        if len(catalyst_dicts) >= 5:
+            break
+
+    brent_info = dict(market_details.get("brent") or {})
+    wti_info = dict(market_details.get("wti") or {})
+    macro = dict(market_details.get("macro") or {})
+    series = list(market_details.get("series") or [])
+
+    brent_px = float(brent_info.get("price") or market_snapshot.get("brent_price") or spot_price)
+    wti_px = float(wti_info.get("price") or spot_price)
+    brent_pct = float(brent_info.get("changePct") or 0.0)
+    wti_pct = float(wti_info.get("changePct") or market_snapshot.get("ret_1d_pct") or 0.0)
+    spread = brent_px - wti_px
+    ret_5d_pct = float(macro.get("ret_5d_pct") or market_snapshot.get("ret_5d_pct") or 0.0)
+
+    analog_dicts: List[Dict[str, Any]] = []
+    analog_5d_rets: List[float] = []
+    for a in list(market_analogs)[:3]:
+        a_dict = a.to_dict() if hasattr(a, "to_dict") else dict(a)
+        raw_fwd = a_dict.get("forward_returns") or {}
+        fwd_clean: Dict[str, float] = {}
+        for k, v in raw_fwd.items():
+            fwd_clean[str(k)] = round(float(v), 5)
+        if "5" in fwd_clean:
+            analog_5d_rets.append(fwd_clean["5"] * 100.0)
+        elif 5 in raw_fwd:
+            analog_5d_rets.append(float(raw_fwd[5]) * 100.0)
+        analog_dicts.append(
+            {
+                "date": str(a_dict.get("date", "")),
+                "similarity": round(float(a_dict.get("similarity", 0.0) or 0.0), 3),
+                "close": round(float(a_dict.get("close", 0.0) or 0.0), 2),
+                "forward_returns": fwd_clean,
+            }
+        )
+
+    commentary_parts: List[str] = [
+        f"• Przebieg sesji: Ropa Brent zamknęła dzień po ${brent_px:.2f} ({brent_pct:+.2f}%), "
+        f"a WTI po ${wti_px:.2f} ({wti_pct:+.2f}%). W skali 5 sesji WTI zmieniło się o {ret_5d_pct:+.2f}%, "
+        f"a spread Brent–WTI wynosi ${spread:.2f}."
+    ]
+
+    if ordered_forecasts:
+        fc_texts: List[str] = []
+        for fc in ordered_forecasts[:2]:
+            h_label = "2 tyg." if fc.horizon_days in (10, 14) else f"{fc.horizon_days} dni"
+            if fc.p_up >= 0.5:
+                prob_txt = f"{round(fc.p_up * 100)}% szans na wzrost"
+            else:
+                prob_txt = f"{round((1.0 - fc.p_up) * 100)}% szans na spadek"
+            fc_texts.append(
+                f"{h_label}: {prob_txt}, cel ${fc.p50_price:.2f} "
+                f"(przedział P10–P90: ${fc.p10_price:.2f}–${fc.p90_price:.2f})"
+            )
+        commentary_parts.append(f"• Prognoza ilościowa Oil Quant: {'; '.join(fc_texts)}.")
+
+    vol_20d = float(macro.get("realized_vol_20d_pct") or 0.0)
+    vol_ratio = float(macro.get("vol_ratio_5_20") or 1.0)
+    rsi_14 = float(macro.get("rsi_14") or 50.0)
+    dxy_5d = float(macro.get("dxy_ret_5d_pct") or market_snapshot.get("dxy_ret_5d_pct") or 0.0)
+    vol_regime = (
+        "podwyższona" if vol_ratio >= 1.25 else "spokojna" if vol_ratio <= 0.85 else "stabilna"
+    )
+    commentary_parts.append(
+        f"• Reżim makro i zmienność: Zmienność 20D wynosi {vol_20d:.1f}% "
+        f"(relacja 5D/20D: {vol_ratio:.2f} — {vol_regime}), RSI(14) = {rsi_14:.1f}, "
+        f"zmiana dolara (DXY) za 5 sesji: {dxy_5d:+.2f}%."
+    )
+
+    if analog_dicts and analog_5d_rets:
+        dates_str = ", ".join(a["date"] for a in analog_dicts if a.get("date"))
+        avg_5d = sum(analog_5d_rets) / len(analog_5d_rets)
+        commentary_parts.append(
+            f"• Analogi historyczne (RAG): Najbliższe podobne reżimy rynkowe ({dates_str}) "
+            f"przynosiły średnio {avg_5d:+.2f}% zmiany WTI w ciągu kolejnych 5 sesji."
+        )
+    elif catalyst_dicts:
+        top_cat = catalyst_dicts[0]
+        top_label = top_cat.get("raw_title") if top_cat.get("is_fallback") else top_cat.get("pl_title")
+        if top_label:
+            commentary_parts.append(f"• Główny impuls wiadomości: {top_label}.")
+
+    primary_fc = ordered_forecasts[0] if ordered_forecasts else None
+    if primary_fc is not None:
+        if primary_fc.p_up >= 0.55:
+            prefix = "Sygnał wzrostowy"
+        elif primary_fc.p_up <= 0.45:
+            prefix = "Sygnał spadkowy"
+        else:
+            prefix = "Sygnał neutralny"
+    else:
+        prefix = "Raport rynku ropy"
+
+    enriched_snapshot = {**market_snapshot, "brent_ret_1d_pct": brent_pct}
+
+    return {
+        "market_date": market_date,
+        "spot_price": spot_price,
+        "headline": f"{prefix} na ropie — Brent ${brent_px:.2f} / WTI ${wti_px:.2f}",
+        "brent": brent_info,
+        "wti": wti_info,
+        "macro": macro,
+        "market_snapshot": enriched_snapshot,
+        "forecasts": {str(fc.horizon_days): fc.to_dict() for fc in ordered_forecasts},
+        "market_analogs": analog_dicts,
+        "scored_catalysts": catalyst_dicts,
+        "aiCommentary": "\n".join(commentary_parts),
+        "chart": {
+            "caption": f"Wykres prognozy WTI ({market_date})",
+            "series": series,
+        },
+    }
 
 
 class OilQuantOrchestrator:
@@ -238,82 +435,24 @@ class OilQuantOrchestrator:
         webhook_token = os.environ.get("ROPABRIEF_WEBHOOK_TOKEN", "").strip()
         if webhook_url and not self.notifier.dry_run:
             try:
-                import re as _re
                 import time as _time
                 import requests as _requests
 
-                def _clean_text(val: Any) -> str:
-                    return _re.sub(r"^\[[^\]]+\]\s*", "", str(val or "")).strip()
-
-                non_noise_catalysts = [
-                    c
-                    for c in scored_catalysts
-                    if str(
-                        getattr(c, "catalyst", None)
-                        or (c.get("catalyst") if isinstance(c, dict) else "")
-                    ).lower()
-                    != "noise"
-                ]
-                ordered_catalysts = sorted(
-                    non_noise_catalysts,
-                    key=lambda c: float(
-                        getattr(c, "confidence", None)
-                        or (c.get("confidence", 0.0) if isinstance(c, dict) else 0.0)
-                        or 0.0
-                    ),
-                    reverse=True,
+                quotes_meta = getattr(self.market_processor, "latest_quotes_meta", None)
+                market_details = OilMarketDataProcessor.build_webhook_market_details(
+                    market_df,
+                    quotes_meta=quotes_meta if isinstance(quotes_meta, dict) else None,
+                    history_days=30,
                 )
-
-                catalyst_dicts: List[Dict[str, Any]] = []
-                seen_catalyst_keys: set[str] = set()
-                for c in ordered_catalysts:
-                    cat_name = str(
-                        getattr(c, "catalyst", None)
-                        or (c.get("catalyst") if isinstance(c, dict) else "")
-                    )
-                    oil_impact = str(
-                        getattr(c, "oil_impact", None)
-                        or (c.get("oil_impact") if isinstance(c, dict) else "neutral")
-                    )
-                    source = str(
-                        getattr(c, "source", None)
-                        or (c.get("source") if isinstance(c, dict) else "")
-                    )
-                    text = _clean_text(
-                        getattr(c, "text", None)
-                        or (c.get("text") if isinstance(c, dict) else "")
-                    )
-                    reason = _clean_text(
-                        getattr(c, "reason", None)
-                        or (c.get("reason") if isinstance(c, dict) else "")
-                    )
-                    dedup_key = (reason or text).lower()
-                    if not dedup_key or dedup_key in seen_catalyst_keys:
-                        continue
-                    seen_catalyst_keys.add(dedup_key)
-                    catalyst_dicts.append(
-                        {
-                            "catalyst": cat_name,
-                            "oil_impact": oil_impact,
-                            "source": source,
-                            "text": text,
-                            "reason": reason,
-                        }
-                    )
-                    if len(catalyst_dicts) >= 5:
-                        break
-
-                commentary_lines = [
-                    f"• {c['reason']}" for c in catalyst_dicts if c.get("reason")
-                ]
-                webhook_payload = {
-                    "market_date": market_date,
-                    "spot_price": spot_price,
-                    "market_snapshot": market_snapshot,
-                    "forecasts": {str(h): fc.to_dict() for h, fc in forecasts.items()},
-                    "scored_catalysts": catalyst_dicts,
-                    "aiCommentary": "\n".join(commentary_lines),
-                }
+                webhook_payload = build_ropabrief_webhook_payload(
+                    market_date=market_date,
+                    spot_price=spot_price,
+                    market_snapshot=market_snapshot,
+                    market_details=market_details,
+                    ordered_forecasts=ordered_forecasts,
+                    scored_catalysts=scored_catalysts,
+                    market_analogs=regime_context.market_analogs,
+                )
                 headers = {"Authorization": f"Bearer {webhook_token}"} if webhook_token else {}
 
                 # Wake up Render free-tier container via /api/health before streaming multipart POST
