@@ -22,6 +22,13 @@ on:
         type: string
         default: ""
 
+permissions:
+  contents: read
+
+concurrency:
+  group: oil-engine-run
+  cancel-in-progress: false
+
 jobs:
   run-oil-engine:
     runs-on: ubuntu-latest
@@ -30,6 +37,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -55,6 +64,10 @@ jobs:
 
       - name: Run Oil Quant RAG Engine
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FORCE_ALERT: ${{ inputs.force_alert }}
+          INPUT_BACKTEST: ${{ inputs.backtest }}
+          INPUT_LOOKBACK: ${{ inputs.lookback }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -63,18 +76,22 @@ jobs:
           ROPABRIEF_WEBHOOK_URL: ${{ secrets.ROPABRIEF_WEBHOOK_URL }}
           ROPABRIEF_WEBHOOK_TOKEN: ${{ secrets.ROPABRIEF_WEBHOOK_TOKEN }}
         run: |
-          ARGS=""
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            ARGS="--force-alert"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ inputs.force_alert }}" = "true" ]; then
-              ARGS="$ARGS --force-alert"
+          ARGS=()
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            ARGS+=(--force-alert)
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_FORCE_ALERT" = "true" ]; then
+              ARGS+=(--force-alert)
             fi
-            if [ "${{ inputs.backtest }}" = "true" ]; then
-              ARGS="$ARGS --backtest"
+            if [ "$INPUT_BACKTEST" = "true" ]; then
+              ARGS+=(--backtest)
             fi
-            if [ -n "${{ inputs.lookback }}" ]; then
-              ARGS="$ARGS --lookback ${{ inputs.lookback }}"
+            if [ -n "$INPUT_LOOKBACK" ]; then
+              if [[ ! "$INPUT_LOOKBACK" =~ ^[0-9]+(d|mo|y)$ ]]; then
+                echo "Invalid lookback input format (expected e.g. 5y, 2y, 18mo, 90d)." >&2
+                exit 1
+              fi
+              ARGS+=(--lookback "$INPUT_LOOKBACK")
             fi
           fi
-          python main.py $ARGS
+          python main.py "${ARGS[@]}"

@@ -9,14 +9,35 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlparse
 
 import requests
+
+try:
+    from defusedxml import ElementTree as SafeET
+except ImportError:  # pragma: no cover - defusedxml installed in CI/prod
+    SafeET = None
 
 from config import EngineConfig, compute_headline_hash
 
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
+_FORBIDDEN_XML_DECL_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+MAX_FEED_BYTES = 2 * 1024 * 1024  # 2 MB cap per RSS/Atom feed
+
+
+def _sanitize_link_url(raw_url: str) -> str:
+    candidate = str(raw_url or "").strip()
+    if not candidate:
+        return ""
+    try:
+        parsed = urlparse(candidate)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() in ("https", "http") and parsed.netloc:
+        return candidate
+    return ""
 
 
 @dataclass(frozen=True)
@@ -117,20 +138,51 @@ class OilNewsIngestor:
         backoff_sec: float = 0.5,
         timeout_sec: float = 10.0,
     ) -> list[RawHeadline]:
-        """Fetch a single RSS/Atom feed with exponential backoff retry."""
+        """Fetch a single RSS/Atom feed with streaming size cap, redirect check, and retries."""
         last_exc: Exception | None = None
+        initial_scheme = urlparse(url).scheme.lower()
         for attempt in range(max_retries):
             try:
-                resp = self.session.get(url, timeout=timeout_sec)
-                resp.raise_for_status()
+                resp = self.session.get(url, timeout=timeout_sec, stream=True)
+                try:
+                    resp.raise_for_status()
+                    raw_final_url = getattr(resp, "url", None)
+                    final_url = raw_final_url if isinstance(raw_final_url, str) and raw_final_url else url
+                    if initial_scheme == "https" and urlparse(final_url).scheme.lower() == "http":
+                        raise ValueError("Refused HTTPS-to-HTTP redirect downgrade on RSS feed.")
+
+                    if isinstance(resp, requests.Response):
+                        chunks: list[bytes] = []
+                        total = 0
+                        for chunk in resp.iter_content(chunk_size=65536):
+                            if not chunk:
+                                continue
+                            total += len(chunk)
+                            if total > MAX_FEED_BYTES:
+                                raise ValueError(
+                                    f"RSS feed exceeded maximum allowed size ({MAX_FEED_BYTES} bytes)."
+                                )
+                            chunks.append(chunk)
+                        encoding = resp.encoding or "utf-8"
+                        xml_text = b"".join(chunks).decode(encoding, errors="replace")
+                    else:
+                        xml_text = resp.text
+                        if len(xml_text.encode("utf-8", errors="ignore")) > MAX_FEED_BYTES:
+                            raise ValueError(
+                                f"RSS feed exceeded maximum allowed size ({MAX_FEED_BYTES} bytes)."
+                            )
+                finally:
+                    if hasattr(resp, "close"):
+                        resp.close()
+
                 return self.parse_rss_xml(
-                    source=source, xml_text=resp.text, max_items=max_items
+                    source=source, xml_text=xml_text, max_items=max_items
                 )
-            except (requests.RequestException, ET.ParseError) as exc:
+            except (requests.RequestException, ET.ParseError, ValueError) as exc:
                 last_exc = exc
                 if attempt < max_retries - 1:
                     time.sleep(backoff_sec * (2**attempt))
-        raise RuntimeError(f"Failed to fetch feed {source!r} ({url}): {last_exc}")
+        raise RuntimeError(f"Failed to fetch feed {source!r}: {type(last_exc).__name__}")
 
     def parse_rss_xml(
         self,
@@ -138,8 +190,18 @@ class OilNewsIngestor:
         xml_text: str,
         max_items: int | None = None,
     ) -> list[RawHeadline]:
-        """Parse RSS 2.0 or Atom XML into deduplicated RawHeadline objects."""
-        root = ET.fromstring(xml_text)
+        """Parse RSS 2.0 or Atom XML safely (forbidding DTD/entities) into RawHeadline objects."""
+        if _FORBIDDEN_XML_DECL_RE.search(xml_text):
+            raise ET.ParseError("XML DTD/ENTITY declarations are forbidden.")
+        if SafeET is not None:
+            root = SafeET.fromstring(
+                xml_text,
+                forbid_dtd=True,
+                forbid_entities=True,
+                forbid_external=True,
+            )
+        else:
+            root = ET.fromstring(xml_text)
         seen_hashes: set[str] = set()
         headlines: list[RawHeadline] = []
 
@@ -212,7 +274,7 @@ class OilNewsIngestor:
                     text=text,
                     published_ts=parse_utc_timestamp(pub_raw),
                     headline_hash=headline_hash,
-                    url=link.strip(),
+                    url=_sanitize_link_url(link),
                 )
             )
             if max_items is not None and len(headlines) >= max_items:

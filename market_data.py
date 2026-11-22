@@ -76,6 +76,7 @@ class OilMarketDataProcessor:
             "progress": False,
             "group_by": "ticker",
             "threads": False,
+            "timeout": 30,
         }
         if end_date is not None:
             dl_kwargs.pop("period", None)

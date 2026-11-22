@@ -10,6 +10,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import urlparse
 
 from backtester import WalkForwardBacktester
 from chart_generator import generate_forecast_chart
@@ -30,6 +31,25 @@ from regime_memory import RegimeContext, RegimeRetriever
 from state_store import EngineStateStore
 
 logger = logging.getLogger("oil_quant.main")
+_SECRET_LOG_RE = re.compile(r"(key=[^&\s]+|/bot[^/\s]+|Bearer\s+\S+)", re.IGNORECASE)
+
+
+def _redact_log_secrets(value: Any) -> str:
+    return _SECRET_LOG_RE.sub("<REDACTED>", str(value or ""))
+
+
+def _is_allowed_webhook_url(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if scheme == "https" and bool(host):
+        return True
+    if scheme == "http" and host in ("localhost", "127.0.0.1"):
+        return True
+    return False
 
 
 def _clean_diagnostic_prefix(value: Any) -> str:
@@ -310,7 +330,12 @@ class OilQuantOrchestrator:
         """Execute one end-to-end market + news + forecast + chart + alert cycle."""
         # Pre-wake RopaBrief Render container in the background while market/news/chart run
         pre_wake_url = os.environ.get("ROPABRIEF_WEBHOOK_URL", "").strip()
-        if pre_wake_url and "/api/" in pre_wake_url and not self.notifier.dry_run:
+        if (
+            pre_wake_url
+            and _is_allowed_webhook_url(pre_wake_url)
+            and "/api/" in pre_wake_url
+            and not self.notifier.dry_run
+        ):
             import threading as _threading
             import requests as _requests
 
@@ -318,7 +343,7 @@ class OilQuantOrchestrator:
 
             def _bg_wake() -> None:
                 try:
-                    _requests.get(_health_target, timeout=60)
+                    _requests.get(_health_target, timeout=60, allow_redirects=False)
                 except Exception:
                     pass
 
@@ -481,92 +506,110 @@ class OilQuantOrchestrator:
                         disable_notification=is_silent_heartbeat,
                     )
                 except Exception as exc:
-                    logger.warning("Telegram send_photo failed (%s); text report was still sent.", exc)
+                    logger.warning(
+                        "Telegram send_photo failed (%s: %s); text report was still sent.",
+                        type(exc).__name__,
+                        _redact_log_secrets(exc),
+                    )
 
         # Optional RopaBrief webhook delivery (non-blocking)
         if webhook_url and not self.notifier.dry_run:
-            try:
-                import time as _time
-                import requests as _requests
+            if not _is_allowed_webhook_url(webhook_url):
+                logger.warning("Refusing RopaBrief webhook delivery: URL must use https://.")
+                webhook_delivery_result = {"ok": False, "error": "invalid_webhook_scheme"}
+            elif not webhook_token:
+                logger.warning("Skipping RopaBrief webhook delivery: ROPABRIEF_WEBHOOK_TOKEN is empty.")
+                webhook_delivery_result = {"ok": False, "error": "missing_webhook_token"}
+            else:
+                try:
+                    import time as _time
+                    import requests as _requests
 
-                quotes_meta = getattr(self.market_processor, "latest_quotes_meta", None)
-                market_details = OilMarketDataProcessor.build_webhook_market_details(
-                    market_df,
-                    quotes_meta=quotes_meta if isinstance(quotes_meta, dict) else None,
-                    history_days=30,
-                )
-                webhook_payload = build_ropabrief_webhook_payload(
-                    market_date=market_date,
-                    spot_price=spot_price,
-                    market_snapshot=market_snapshot,
-                    market_details=market_details,
-                    ordered_forecasts=ordered_forecasts,
-                    scored_catalysts=scored_catalysts,
-                    market_analogs=regime_context.market_analogs,
-                    backtest_summary=backtest_summary,
-                )
-                headers = {"Authorization": f"Bearer {webhook_token}"} if webhook_token else {}
+                    quotes_meta = getattr(self.market_processor, "latest_quotes_meta", None)
+                    market_details = OilMarketDataProcessor.build_webhook_market_details(
+                        market_df,
+                        quotes_meta=quotes_meta if isinstance(quotes_meta, dict) else None,
+                        history_days=30,
+                    )
+                    webhook_payload = build_ropabrief_webhook_payload(
+                        market_date=market_date,
+                        spot_price=spot_price,
+                        market_snapshot=market_snapshot,
+                        market_details=market_details,
+                        ordered_forecasts=ordered_forecasts,
+                        scored_catalysts=scored_catalysts,
+                        market_analogs=regime_context.market_analogs,
+                        backtest_summary=backtest_summary,
+                    )
+                    headers = {"Authorization": f"Bearer {webhook_token}"}
 
-                # Wake up Render free-tier container via /api/health before streaming multipart POST
-                health_url = (
-                    webhook_url.split("/api/")[0].rstrip("/") + "/api/health"
-                    if "/api/" in webhook_url
-                    else ""
-                )
-                if health_url:
-                    for _wake_attempt in range(12):
+                    # Wake up Render free-tier container via /api/health before streaming multipart POST
+                    health_url = (
+                        webhook_url.split("/api/")[0].rstrip("/") + "/api/health"
+                        if "/api/" in webhook_url
+                        else ""
+                    )
+                    if health_url:
+                        for _wake_attempt in range(12):
+                            try:
+                                wake_resp = _requests.get(
+                                    health_url, timeout=15, allow_redirects=False
+                                )
+                                if wake_resp.ok:
+                                    break
+                            except _requests.RequestException:
+                                pass
+                            _time.sleep(6)
+
+                    resp = None
+                    for attempt in range(5):
                         try:
-                            wake_resp = _requests.get(health_url, timeout=15)
-                            if wake_resp.ok:
-                                break
-                        except _requests.RequestException:
-                            pass
-                        _time.sleep(6)
-
-                resp = None
-                for attempt in range(5):
-                    try:
-                        if chart_path is not None and chart_path.exists():
-                            with open(chart_path, "rb") as chart_fp:
+                            if chart_path is not None and chart_path.exists():
+                                with open(chart_path, "rb") as chart_fp:
+                                    resp = _requests.post(
+                                        webhook_url,
+                                        headers=headers,
+                                        data={"payload": json.dumps(webhook_payload)},
+                                        files={"chart": ("latest_forecast.png", chart_fp, "image/png")},
+                                        timeout=65,
+                                        allow_redirects=False,
+                                    )
+                            else:
                                 resp = _requests.post(
                                     webhook_url,
-                                    headers=headers,
-                                    data={"payload": json.dumps(webhook_payload)},
-                                    files={"chart": ("latest_forecast.png", chart_fp, "image/png")},
+                                    headers={**headers, "Content-Type": "application/json"},
+                                    json=webhook_payload,
                                     timeout=65,
+                                    allow_redirects=False,
                                 )
-                        else:
-                            resp = _requests.post(
-                                webhook_url,
-                                headers={**headers, "Content-Type": "application/json"},
-                                json=webhook_payload,
-                                timeout=65,
+                            if resp.status_code < 500 or attempt == 4:
+                                break
+                            logger.info(
+                                "RopaBrief webhook returned %s during wake-up (attempt %d/5); retrying in 10s...",
+                                resp.status_code,
+                                attempt + 1,
                             )
-                        if resp.status_code < 500 or attempt == 4:
-                            break
-                        logger.info(
-                            "RopaBrief webhook returned %s during wake-up (attempt %d/5); retrying in 10s...",
-                            resp.status_code,
-                            attempt + 1,
-                        )
-                        _time.sleep(10)
-                    except _requests.RequestException as req_exc:
-                        if attempt == 4:
-                            raise
-                        logger.info(
-                            "RopaBrief webhook request failed (%s) on attempt %d/5; retrying in 10s...",
-                            req_exc,
-                            attempt + 1,
-                        )
-                        _time.sleep(10)
+                            _time.sleep(10)
+                        except _requests.RequestException as req_exc:
+                            if attempt == 4:
+                                raise
+                            logger.info(
+                                "RopaBrief webhook request failed (%s) on attempt %d/5; retrying in 10s...",
+                                type(req_exc).__name__,
+                                attempt + 1,
+                            )
+                            _time.sleep(10)
 
-                assert resp is not None
-                webhook_delivery_result = {"status_code": resp.status_code, "ok": resp.ok}
-                if not resp.ok:
-                    logger.warning("RopaBrief webhook returned %s: %s", resp.status_code, resp.text[:300])
-            except Exception as exc:
-                logger.warning("RopaBrief webhook delivery failed (%s); continuing.", exc)
-                webhook_delivery_result = {"ok": False, "error": str(exc)}
+                    assert resp is not None
+                    webhook_delivery_result = {"status_code": resp.status_code, "ok": resp.ok}
+                    if not resp.ok:
+                        logger.warning("RopaBrief webhook returned %s: %s", resp.status_code, resp.text[:300])
+                except Exception as exc:
+                    logger.warning(
+                        "RopaBrief webhook delivery failed (%s); continuing.",
+                        type(exc).__name__,
+                    )
+                    webhook_delivery_result = {"ok": False, "error": type(exc).__name__}
 
         run_id: Optional[int] = None
         if self.state_store is not None:

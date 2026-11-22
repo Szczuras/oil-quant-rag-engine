@@ -20,6 +20,11 @@ TELEGRAM_MAX_CAPTION_LENGTH = 1024
 # Telegram MarkdownV2 reserved characters: _ * [ ] ( ) ~ ` > # + - = | { } . !
 _MD_V2_ESCAPE_RE = re.compile(r"([_*\[\]()~`>#+\-=|{}.!\\])")
 _MD_V1_ESCAPE_RE = re.compile(r"([_*`\[])")
+_TELEGRAM_TOKEN_REDACT_RE = re.compile(r"/bot[^/\s]+", re.IGNORECASE)
+
+
+def _redact_telegram_secrets(text: str) -> str:
+    return _TELEGRAM_TOKEN_REDACT_RE.sub("/bot<REDACTED>", str(text))
 
 
 def escape_markdown(text: Any, version: int = 2) -> str:
@@ -135,19 +140,29 @@ class TelegramNotifier:
             disable_notification=disable_notification,
         )
         url = f"{TELEGRAM_API_BASE}/bot{self.bot_token}/sendMessage"
-        resp = self._session.post(url, json=payload, timeout=self.timeout)
-        if not resp.ok:
-            body_text = getattr(resp, "text", "")
-            logger.error("Telegram API error %s: %s", resp.status_code, body_text)
-            if resp.status_code == 400 and "parse_mode" in payload and "can't parse entities" in body_text.lower():
-                logger.warning("Retrying Telegram sendMessage without parse_mode due to entity parse error.")
-                fallback_payload = dict(payload)
-                fallback_payload.pop("parse_mode", None)
-                resp = self._session.post(url, json=fallback_payload, timeout=self.timeout)
-                if not resp.ok:
-                    logger.error("Telegram plain-text fallback error %s: %s", resp.status_code, getattr(resp, "text", ""))
-        resp.raise_for_status()
-        return resp.json()
+        try:
+            resp = self._session.post(url, json=payload, timeout=self.timeout)
+            if not resp.ok:
+                body_text = _redact_telegram_secrets(getattr(resp, "text", ""))
+                logger.error("Telegram API error %s: %s", resp.status_code, body_text[:300])
+                if resp.status_code == 400 and "parse_mode" in payload and "can't parse entities" in body_text.lower():
+                    logger.warning("Retrying Telegram sendMessage without parse_mode due to entity parse error.")
+                    fallback_payload = dict(payload)
+                    fallback_payload.pop("parse_mode", None)
+                    resp = self._session.post(url, json=fallback_payload, timeout=self.timeout)
+                    if not resp.ok:
+                        logger.error(
+                            "Telegram plain-text fallback error %s: %s",
+                            resp.status_code,
+                            _redact_telegram_secrets(getattr(resp, "text", ""))[:300],
+                        )
+            resp.raise_for_status()
+            return resp.json()
+        except requests.RequestException as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            raise RuntimeError(
+                f"Telegram sendMessage failed (status={status}, error={type(exc).__name__})"
+            ) from None
 
     def send_photo(
         self,
@@ -181,31 +196,37 @@ class TelegramNotifier:
             raise FileNotFoundError(f"Photo file does not exist: {photo_file}")
 
         url = f"{TELEGRAM_API_BASE}/bot{self.bot_token}/sendPhoto"
-        with photo_file.open("rb") as fh:
-            resp = self._session.post(
-                url,
-                data=data,
-                files={"photo": (photo_file.name, fh, "image/png")},
-                timeout=self.timeout,
-            )
+        try:
+            with photo_file.open("rb") as fh:
+                resp = self._session.post(
+                    url,
+                    data=data,
+                    files={"photo": (photo_file.name, fh, "image/png")},
+                    timeout=self.timeout,
+                )
 
-        if not resp.ok:
-            body_text = getattr(resp, "text", "")
-            logger.error("Telegram sendPhoto error %s: %s", resp.status_code, body_text)
-            if resp.status_code == 400 and "parse_mode" in data and "can't parse entities" in body_text.lower():
-                logger.warning("Retrying Telegram sendPhoto without parse_mode due to entity parse error.")
-                fallback_data = dict(data)
-                fallback_data.pop("parse_mode", None)
-                with photo_file.open("rb") as fh:
-                    resp = self._session.post(
-                        url,
-                        data=fallback_data,
-                        files={"photo": (photo_file.name, fh, "image/png")},
-                        timeout=self.timeout,
-                    )
+            if not resp.ok:
+                body_text = _redact_telegram_secrets(getattr(resp, "text", ""))
+                logger.error("Telegram sendPhoto error %s: %s", resp.status_code, body_text[:300])
+                if resp.status_code == 400 and "parse_mode" in data and "can't parse entities" in body_text.lower():
+                    logger.warning("Retrying Telegram sendPhoto without parse_mode due to entity parse error.")
+                    fallback_data = dict(data)
+                    fallback_data.pop("parse_mode", None)
+                    with photo_file.open("rb") as fh:
+                        resp = self._session.post(
+                            url,
+                            data=fallback_data,
+                            files={"photo": (photo_file.name, fh, "image/png")},
+                            timeout=self.timeout,
+                        )
 
-        resp.raise_for_status()
-        return resp.json()
+            resp.raise_for_status()
+            return resp.json()
+        except requests.RequestException as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            raise RuntimeError(
+                f"Telegram sendPhoto failed (status={status}, error={type(exc).__name__})"
+            ) from None
 
 
 @dataclass
