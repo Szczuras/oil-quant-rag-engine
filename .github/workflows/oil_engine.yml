@@ -51,7 +51,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-            - name: Run unit tests
+      - name: Run unit tests
         run: pytest -q tests
 
       - name: Run offline catalyst eval regression gate
@@ -79,6 +79,9 @@ jobs:
           INPUT_LOOKBACK: ${{ inputs.lookback }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.1-flash-lite' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
           ROPABRIEF_WEBHOOK_URL: ${{ secrets.ROPABRIEF_WEBHOOK_URL }}
           ROPABRIEF_WEBHOOK_TOKEN: ${{ secrets.ROPABRIEF_WEBHOOK_TOKEN }}
         run: |
