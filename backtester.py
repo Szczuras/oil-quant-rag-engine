@@ -19,6 +19,48 @@ def pinball_loss(y_true: np.ndarray, y_pred: np.ndarray, q: float) -> float:
     return float(np.mean(loss)) if len(loss) else 0.0
 
 
+def brier_score(y_up: np.ndarray, p_up: np.ndarray) -> float:
+    """Compute Brier score (MSE) between binary ``y_up`` in {0, 1} and ``p_up`` in [0, 1]."""
+    y = np.asarray(y_up, dtype=float)
+    p = np.asarray(p_up, dtype=float)
+    if len(y) == 0:
+        return 0.0
+    p = np.clip(p, 0.0, 1.0)
+    return float(np.mean((p - y) ** 2))
+
+
+def expected_calibration_error(
+    y_up: np.ndarray,
+    p_up: np.ndarray,
+    n_bins: int = 10,
+) -> float:
+    """Compute uniform-bin weighted Expected Calibration Error (ECE)."""
+    y = np.asarray(y_up, dtype=float)
+    p = np.asarray(p_up, dtype=float)
+    n = len(y)
+    if n == 0:
+        return 0.0
+
+    bins = max(1, int(n_bins))
+    p = np.clip(p, 0.0, 1.0)
+    edges = np.linspace(0.0, 1.0, bins + 1)
+    ece = 0.0
+    for i in range(bins):
+        low = edges[i]
+        high = edges[i + 1]
+        if i < bins - 1:
+            mask = (p >= low) & (p < high)
+        else:
+            mask = (p >= low) & (p <= high)
+        count = int(np.sum(mask))
+        if count == 0:
+            continue
+        acc_bin = float(np.mean(y[mask]))
+        conf_bin = float(np.mean(p[mask]))
+        ece += (count / n) * abs(acc_bin - conf_bin)
+    return float(ece)
+
+
 @dataclass(frozen=True)
 class HorizonBacktestMetrics:
     """Out-of-sample evaluation metrics for a single forecast horizon."""
@@ -40,6 +82,9 @@ class HorizonBacktestMetrics:
     win_rate: float
     num_trades: int
     tx_cost_bps: float
+    brier_score: float = 0.0
+    ece_10: float = 0.0
+    mean_interval_width_80: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize metrics to a JSON-friendly dictionary."""
@@ -188,6 +233,9 @@ class WalkForwardBacktester:
                 win_rate=0.0,
                 num_trades=0,
                 tx_cost_bps=tx_cost_bps,
+                brier_score=0.0,
+                ece_10=0.0,
+                mean_interval_width_80=0.0,
             )
 
         y = sub["realized_ret"].to_numpy(dtype=float)
@@ -196,7 +244,10 @@ class WalkForwardBacktester:
         p50 = sub["p50_ret"].to_numpy(dtype=float)
         p90 = sub["p90_ret"].to_numpy(dtype=float)
 
+        y_up = (y > 0.0).astype(float)
         dir_acc = float(np.mean((p_up >= 0.5) == (y > 0.0)))
+        brier = brier_score(y_up, p_up)
+        ece = expected_calibration_error(y_up, p_up, n_bins=10)
         pb10 = pinball_loss(y, p10, 0.10)
         pb50 = pinball_loss(y, p50, 0.50)
         pb90 = pinball_loss(y, p90, 0.90)
@@ -205,6 +256,7 @@ class WalkForwardBacktester:
         cov80 = float(np.mean((y >= p10) & (y <= p90)))
         below10 = float(np.mean(y < p10))
         above90 = float(np.mean(y > p90))
+        width80 = float(np.mean(p90 - p10))
 
         # Non-overlapping horizon-stepped strategy simulation
         sampled = sub.iloc[:: max(1, horizon_days)].reset_index(drop=True)
@@ -267,4 +319,7 @@ class WalkForwardBacktester:
             win_rate=win_rate,
             num_trades=num_trades,
             tx_cost_bps=tx_cost_bps,
+            brier_score=brier,
+            ece_10=ece,
+            mean_interval_width_80=width80,
         )

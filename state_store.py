@@ -7,7 +7,9 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
+
+import numpy as np
 
 from config import HeadlineCatalyst
 from forecaster import OilForecast
@@ -63,6 +65,15 @@ class EngineStateStore:
 
                 CREATE INDEX IF NOT EXISTS idx_runs_delivered
                 ON runs (delivered, run_id DESC);
+
+                CREATE TABLE IF NOT EXISTS headline_embeddings (
+                    headline_hash TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    dim INTEGER NOT NULL,
+                    vector BLOB NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (headline_hash, model)
+                );
                 """
             )
             try:
@@ -296,3 +307,66 @@ class EngineStateStore:
         )
         row = cur.fetchone()
         return self._row_to_run(row) if row is not None else None
+
+    def get_embeddings(
+        self,
+        headline_hashes: Sequence[str],
+        model: str,
+    ) -> dict[str, np.ndarray]:
+        """Load cached L2-normalized float32 embeddings for ``headline_hashes`` and ``model``."""
+        unique_hashes = list(dict.fromkeys(str(h) for h in headline_hashes if h))
+        if not unique_hashes:
+            return {}
+        out: dict[str, np.ndarray] = {}
+        # Chunk SQLite IN clauses to stay safely below SQLITE_MAX_VARIABLE_NUMBER
+        chunk_size = 400
+        for start in range(0, len(unique_hashes), chunk_size):
+            batch = unique_hashes[start : start + chunk_size]
+            placeholders = ",".join("?" for _ in batch)
+            cur = self._conn.execute(
+                f"""
+                SELECT headline_hash, dim, vector
+                FROM headline_embeddings
+                WHERE model = ? AND headline_hash IN ({placeholders})
+                """,
+                [str(model), *batch],
+            )
+            for row in cur.fetchall():
+                dim = int(row["dim"])
+                vec = np.frombuffer(row["vector"], dtype=np.float32).copy()
+                if dim > 0 and len(vec) == dim:
+                    out[str(row["headline_hash"])] = vec
+        return out
+
+    def upsert_embeddings(
+        self,
+        vectors: Mapping[str, np.ndarray],
+        model: str,
+    ) -> int:
+        """Persist float32 embedding vectors keyed by ``(headline_hash, model)``."""
+        if not vectors:
+            return 0
+        now = self._utc_now_iso()
+        rows: list[tuple[str, str, int, bytes, str]] = []
+        for h_hash, raw_vec in vectors.items():
+            if not h_hash:
+                continue
+            arr = np.asarray(raw_vec, dtype=np.float32).reshape(-1)
+            if arr.size == 0 or not np.all(np.isfinite(arr)):
+                continue
+            rows.append((str(h_hash), str(model), int(arr.size), arr.tobytes(), now))
+        if not rows:
+            return 0
+        with self._conn:
+            self._conn.executemany(
+                """
+                INSERT INTO headline_embeddings (headline_hash, model, dim, vector, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(headline_hash, model) DO UPDATE SET
+                    dim = excluded.dim,
+                    vector = excluded.vector,
+                    created_at = excluded.created_at
+                """,
+                rows,
+            )
+        return len(rows)

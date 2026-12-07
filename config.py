@@ -50,8 +50,13 @@ class EngineConfig:
     rss_feeds: dict[str, str] = field(default_factory=default_rss_feeds)
     db_path: str = "data/oil_engine.db"
     gemini_model: str = field(
-        default_factory=lambda: os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        default_factory=lambda: os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
     )
+    gemini_embedding_model: str = field(
+        default_factory=lambda: os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")
+    )
+    embedding_dim: int = 768
+    rag_synthesis_enabled: bool = True
     gemini_api_key: str | None = field(
         default_factory=lambda: os.environ.get("GEMINI_API_KEY")
     )
@@ -72,6 +77,12 @@ class EngineConfig:
     backtest_tx_cost_bps: float = 5.0
     backtest_long_threshold: float = 0.55
     backtest_short_threshold: float = 0.45
+    # Calibration & conformal interval parameters
+    calibrate_probs: bool = True
+    conformal_intervals: bool = True
+    calibration_fraction: float = 0.20
+    conformal_alpha: float = 0.20
+    enforce_coherence: bool = True
     random_seed: int = 42
 
 

@@ -1,10 +1,10 @@
-"""Historical regime and news-catalyst analog retrieval with strict lookahead guards."""
+"""Historical market-regime and semantic news-catalyst retrieval with strict lookahead guards."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -77,6 +77,9 @@ class NewsAnalog:
     confidence: float
     similarity: float
     reason: str
+    headline_hash: str = ""
+    retrieval_mode: str = "lexical"
+    forward_returns: dict[int, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-friendly dictionary."""
@@ -103,7 +106,7 @@ class RegimeContext:
 
 
 class RegimeRetriever:
-    """Retrieves historical market and news-catalyst analogs without lookahead."""
+    """Retrieves historical market and semantic/lexical news-catalyst analogs without lookahead."""
 
     def __init__(
         self,
@@ -131,6 +134,44 @@ class RegimeRetriever:
     def _tokenize(text: str) -> set[str]:
         tokens = re.findall(r"[a-z0-9]+", text.lower())
         return {t for t in tokens if len(t) >= 3 and t not in _STOPWORDS}
+
+    @staticmethod
+    def _cosine_similarity(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
+        a = np.asarray(vec_a, dtype=np.float32).reshape(-1)
+        b = np.asarray(vec_b, dtype=np.float32).reshape(-1)
+        if a.size == 0 or a.size != b.size:
+            return 0.0
+        denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+        if not np.isfinite(denom) or denom < 1e-12:
+            return 0.0
+        sim = float(np.dot(a, b) / denom)
+        return float(np.clip(sim, 0.0, 1.0))
+
+    @staticmethod
+    def _compute_causal_news_forward_returns(
+        hist_df: pd.DataFrame | None,
+        published_utc: pd.Timestamp,
+        horizons: Sequence[int],
+    ) -> dict[int, float]:
+        """Compute realized forward returns strictly inside ``hist_df`` (< cutoff_ts)."""
+        if hist_df is None or hist_df.empty or "close" not in hist_df.columns:
+            return {}
+        pub_day = published_utc.tz_convert("UTC").tz_localize(None).normalize()
+        idx = hist_df.index
+        pos = int(idx.searchsorted(pub_day, side="left"))
+        if pos >= len(hist_df):
+            return {}
+        px_now = float(hist_df["close"].iloc[pos])
+        if not np.isfinite(px_now) or px_now <= 0.0:
+            return {}
+        out: dict[int, float] = {}
+        for h in horizons:
+            h_int = int(h)
+            if pos + h_int < len(hist_df):
+                px_fwd = float(hist_df["close"].iloc[pos + h_int])
+                if np.isfinite(px_fwd) and px_fwd > 0.0:
+                    out[h_int] = float(px_fwd / px_now - 1.0)
+        return out
 
     def find_market_analogs(
         self,
@@ -249,8 +290,18 @@ class RegimeRetriever:
         query_impact: str | None = None,
         before_market_date: str | pd.Timestamp | None = None,
         top_k: int = 5,
+        query_embedding: np.ndarray | None = None,
+        candidate_embeddings: Mapping[str, np.ndarray] | None = None,
+        market_df: pd.DataFrame | None = None,
+        horizons: Sequence[int] = (5, 10),
+        retrieval_mode: str = "auto",
     ) -> list[NewsAnalog]:
-        """Find top-K historical news-catalyst analogs strictly before ``before_market_date``."""
+        """Find top-K historical news-catalyst analogs strictly before ``before_market_date``.
+
+        Supports ``lexical`` (token overlap), ``semantic`` (dense cosine similarity),
+        ``hybrid`` (dense cosine + lexical + catalyst/impact metadata), and ``auto``
+        (uses ``hybrid`` when embeddings are available, else ``lexical``).
+        """
         if not catalysts:
             return []
 
@@ -259,7 +310,25 @@ class RegimeRetriever:
             if before_market_date is not None
             else None
         )
+        cutoff_naive = (
+            self._to_naive_ts(before_market_date)
+            if before_market_date is not None
+            else None
+        )
+
+        # Pre-slice market_df strictly < cutoff_naive once so news forward returns never leak
+        hist_market: pd.DataFrame | None = None
+        if market_df is not None and not market_df.empty and "close" in market_df.columns:
+            m_df = market_df.sort_index()
+            if m_df.index.tz is not None:
+                m_df = m_df.copy()
+                m_df.index = m_df.index.tz_convert("UTC").tz_localize(None)
+            hist_market = m_df.loc[m_df.index < cutoff_naive] if cutoff_naive is not None else m_df
+
+        req_mode = str(retrieval_mode or "auto").strip().lower()
         q_tokens = self._tokenize(query_text)
+        has_q_vec = query_embedding is not None and np.asarray(query_embedding).size > 0
+        cand_map = candidate_embeddings or {}
 
         scored: list[NewsAnalog] = []
         for c in catalysts:
@@ -277,14 +346,39 @@ class RegimeRetriever:
             else:
                 text_sim = 0.0
 
-            bonus = 0.0
-            if query_catalyst is not None and c.catalyst == query_catalyst:
-                bonus += 0.25
-            if query_impact is not None and c.oil_impact == query_impact:
-                bonus += 0.15
+            cat_match = 1.0 if (query_catalyst is not None and c.catalyst == query_catalyst) else 0.0
+            imp_match = 1.0 if (query_impact is not None and c.oil_impact == query_impact) else 0.0
 
-            # When no query_text/catalyst is given, rank by confidence
-            sim = float(np.clip(text_sim + bonus + 0.1 * float(c.confidence), 0.0, 1.0))
+            c_vec = cand_map.get(c.headline_hash) if (has_q_vec and c.headline_hash) else None
+            use_semantic = (
+                req_mode in ("semantic", "hybrid", "auto")
+                and has_q_vec
+                and c_vec is not None
+                and np.asarray(c_vec).size > 0
+            )
+
+            if use_semantic and req_mode == "semantic":
+                assert query_embedding is not None and c_vec is not None
+                sim = self._cosine_similarity(query_embedding, c_vec)
+                actual_mode = "semantic"
+            elif use_semantic and req_mode in ("hybrid", "auto"):
+                assert query_embedding is not None and c_vec is not None
+                sem_sim = self._cosine_similarity(query_embedding, c_vec)
+                sim = float(
+                    np.clip(
+                        0.72 * sem_sim + 0.10 * text_sim + 0.12 * cat_match + 0.06 * imp_match,
+                        0.0,
+                        1.0,
+                    )
+                )
+                actual_mode = "hybrid"
+            else:
+                bonus = 0.25 * cat_match + 0.15 * imp_match
+                sim = float(np.clip(text_sim + bonus + 0.1 * float(c.confidence), 0.0, 1.0))
+                actual_mode = "lexical"
+
+            fwd_rets = self._compute_causal_news_forward_returns(hist_market, ts, horizons)
+
             scored.append(
                 NewsAnalog(
                     published_ts=c.published_ts,
@@ -293,8 +387,11 @@ class RegimeRetriever:
                     catalyst=c.catalyst,
                     oil_impact=c.oil_impact,
                     confidence=float(c.confidence),
-                    similarity=sim,
+                    similarity=round(sim, 6),
                     reason=c.reason,
+                    headline_hash=c.headline_hash,
+                    retrieval_mode=actual_mode,
+                    forward_returns=fwd_rets,
                 )
             )
 
@@ -312,6 +409,9 @@ class RegimeRetriever:
         query_impact: str | None = None,
         top_k: int = 5,
         horizons: Sequence[int] = (5, 10),
+        query_embedding: np.ndarray | None = None,
+        candidate_embeddings: Mapping[str, np.ndarray] | None = None,
+        retrieval_mode: str = "auto",
     ) -> RegimeContext:
         """Retrieve both market and news-catalyst analogs for a given market date."""
         q_str = (
@@ -343,6 +443,11 @@ class RegimeRetriever:
             query_impact=query_impact,
             before_market_date=cutoff_str,
             top_k=top_k,
+            query_embedding=query_embedding,
+            candidate_embeddings=candidate_embeddings,
+            market_df=market_df,
+            horizons=horizons,
+            retrieval_mode=retrieval_mode,
         )
         return RegimeContext(
             query_date=q_str,

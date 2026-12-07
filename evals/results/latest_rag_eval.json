@@ -1,0 +1,1939 @@
+{
+  "reports": [
+    {
+      "mode_name": "Lexical Token Overlap (Baseline)",
+      "num_queries": 20,
+      "precision_at_3": 0.4,
+      "recall_at_5": 0.7667,
+      "mrr": 0.8917,
+      "ndcg_at_5": 0.7538,
+      "top1_hit_rate": 0.8,
+      "leakage_count": 0,
+      "leakage_rate": 0.0,
+      "latency_ms_total": 723.1,
+      "est_embed_cost_per_100_usd": 0.0,
+      "rows": [
+        {
+          "query_id": "rag_q01",
+          "query_text": "Saudi Arabia trims barrel production to defend crude price floor",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_02",
+            "core_sc_01",
+            "core_sc_03"
+          ],
+          "retrieved_ids": [
+            "core_sc_02",
+            "core_eia_03",
+            "core_sg_02",
+            "core_eia_02",
+            "core_dm_07"
+          ],
+          "retrieved_scores": [
+            0.383,
+            0.1995,
+            0.194,
+            0.1891,
+            0.1848
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.3333,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.4693,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of OPEC+/Saudi unilateral output cuts; excludes post-cutoff adv_02 (2026-11-14)"
+        },
+        {
+          "query_id": "rag_q02",
+          "query_text": "Permian operators park drilling rigs to preserve free cash flow",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_04"
+          ],
+          "retrieved_ids": [
+            "core_sc_04",
+            "core_sc_08",
+            "hard_12",
+            "core_eia_06",
+            "hard_11"
+          ],
+          "retrieved_scores": [
+            0.3225,
+            0.1911,
+            0.08,
+            0.08,
+            0.08
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for shale rig idling / capital discipline"
+        },
+        {
+          "query_id": "rag_q03",
+          "query_text": "Tropical storm forces offshore energy platforms in Gulf to evacuate and halt extraction",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_08"
+          ],
+          "retrieved_ids": [
+            "core_sc_08",
+            "core_geo_04",
+            "core_noise_02",
+            "core_usd_06",
+            "core_sg_04"
+          ],
+          "retrieved_scores": [
+            0.2908,
+            0.249,
+            0.1645,
+            0.1616,
+            0.1591
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Category 3 hurricane offshore shut-in"
+        },
+        {
+          "query_id": "rag_q04",
+          "query_text": "North Sea oilfield suffers electrical failure halting Norwegian barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_07"
+          ],
+          "retrieved_ids": [
+            "core_noise_02",
+            "core_sc_07",
+            "core_eia_04",
+            "core_sg_02",
+            "core_eia_01"
+          ],
+          "retrieved_scores": [
+            0.2582,
+            0.2371,
+            0.1805,
+            0.1805,
+            0.1762
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_5": 0.6309,
+          "leakage_count": 0,
+          "top1_hit": false,
+          "notes": "Synonym for Johan Sverdrup onshore power outage"
+        },
+        {
+          "query_id": "rag_q05",
+          "query_text": "Cartel members pump well over agreed production limits for consecutive months",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_09",
+            "core_sg_01",
+            "core_sg_08"
+          ],
+          "retrieved_ids": [
+            "core_dm_05",
+            "core_sg_02",
+            "core_sg_08",
+            "core_sc_06",
+            "core_sc_02"
+          ],
+          "retrieved_scores": [
+            0.1854,
+            0.1805,
+            0.1691,
+            0.1691,
+            0.1691
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.3333,
+          "mrr": 0.3333,
+          "ndcg_at_5": 0.2346,
+          "leakage_count": 0,
+          "top1_hit": false,
+          "notes": "Paraphrase of Kazakhstan/Iraq OPEC+ quota cheating"
+        },
+        {
+          "query_id": "rag_q06",
+          "query_text": "Unsold tanker cargoes accumulate offshore East Asia signaling physical surplus",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_06",
+            "core_sg_05"
+          ],
+          "retrieved_ids": [
+            "core_sg_06",
+            "core_sg_05",
+            "core_sg_04",
+            "core_sc_08",
+            "core_dm_07"
+          ],
+          "retrieved_scores": [
+            0.4308,
+            0.4066,
+            0.2381,
+            0.1854,
+            0.1677
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for floating storage and Aramco OSP cuts"
+        },
+        {
+          "query_id": "rag_q07",
+          "query_text": "South American deepwater fields ramp barrels into Atlantic basin",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_04",
+            "core_sg_03"
+          ],
+          "retrieved_ids": [
+            "core_sg_04",
+            "core_eia_04",
+            "core_sg_02",
+            "core_eia_01",
+            "core_sc_02"
+          ],
+          "retrieved_scores": [
+            0.2568,
+            0.1866,
+            0.1866,
+            0.1821,
+            0.1745
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.5,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.6131,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Guyana and Brazil offshore production surge"
+        },
+        {
+          "query_id": "rag_q08",
+          "query_text": "Riyadh discounts official crude differentials for Asian refiners amid abundant barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_05",
+            "core_sg_06"
+          ],
+          "retrieved_ids": [
+            "core_sg_05",
+            "core_eia_04",
+            "core_sg_02",
+            "core_eia_01",
+            "core_dm_01"
+          ],
+          "retrieved_scores": [
+            0.2626,
+            0.1866,
+            0.1866,
+            0.1821,
+            0.1781
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.5,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.6131,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Saudi Aramco slashing official selling prices"
+        },
+        {
+          "query_id": "rag_q09",
+          "query_text": "Maritime missile strike forces supertankers to bypass Suez and sail around southern Africa",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_10",
+            "core_geo_04"
+          ],
+          "retrieved_ids": [
+            "hard_10",
+            "core_geo_04",
+            "core_geo_01",
+            "core_geo_02",
+            "hard_12"
+          ],
+          "retrieved_scores": [
+            0.2823,
+            0.2412,
+            0.167,
+            0.1554,
+            0.08
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Bab el-Mandeb / Red Sea VLCC rerouting; excludes post-cutoff adv_04 (2026-11-16)"
+        },
+        {
+          "query_id": "rag_q10",
+          "query_text": "Unmanned aerial strike ignites blaze at Russian fuel processing plant",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_02"
+          ],
+          "retrieved_ids": [
+            "core_geo_02",
+            "core_dm_02",
+            "core_dm_06",
+            "core_sc_03",
+            "hard_06"
+          ],
+          "retrieved_scores": [
+            0.33,
+            0.1805,
+            0.1762,
+            0.1762,
+            0.1691
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Zero-word-overlap paraphrase of drone attack on Russian oil refinery"
+        },
+        {
+          "query_id": "rag_q11",
+          "query_text": "U.S. blacklists dark-fleet vessels transporting sanctioned Iranian barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_03"
+          ],
+          "retrieved_ids": [
+            "core_geo_03",
+            "core_eia_04",
+            "core_sg_02",
+            "core_eia_01",
+            "core_sc_02"
+          ],
+          "retrieved_scores": [
+            0.2932,
+            0.1866,
+            0.1866,
+            0.1821,
+            0.1745
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Treasury sanctions on shadow-fleet Iranian tankers"
+        },
+        {
+          "query_id": "rag_q12",
+          "query_text": "Diplomatic truce and eased embargoes reduce Middle East and Venezuelan supply risk",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_05",
+            "core_geo_06",
+            "core_geo_07"
+          ],
+          "retrieved_ids": [
+            "core_geo_05",
+            "core_geo_06",
+            "core_sg_05",
+            "core_geo_07",
+            "core_sg_02"
+          ],
+          "retrieved_scores": [
+            0.4066,
+            0.366,
+            0.2433,
+            0.18,
+            0.1753
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.9675,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of ceasefire / sanctions relief de-escalation"
+        },
+        {
+          "query_id": "rag_q13",
+          "query_text": "North African oil terminals shut down by militia conflict halting loadings",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_08"
+          ],
+          "retrieved_ids": [
+            "core_geo_08",
+            "core_sc_08",
+            "core_noise_02",
+            "core_sg_07",
+            "core_sc_07"
+          ],
+          "retrieved_scores": [
+            0.1911,
+            0.1911,
+            0.1691,
+            0.1661,
+            0.1586
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Libyan armed factions force majeure at export terminals"
+        },
+        {
+          "query_id": "rag_q14",
+          "query_text": "Midwest refining units go offline for seasonal maintenance, slashing crude feedstock intake",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_07"
+          ],
+          "retrieved_ids": [
+            "hard_07",
+            "core_sc_05",
+            "hard_12",
+            "core_eia_06",
+            "hard_11"
+          ],
+          "retrieved_scores": [
+            0.3225,
+            0.1691,
+            0.08,
+            0.08,
+            0.08
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of autumn U.S. refinery turnaround reducing crude demand"
+        },
+        {
+          "query_id": "rag_q15",
+          "query_text": "Beijing unveils fiscal support prompting independent Chinese processors to buy more barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_12",
+            "core_dm_01"
+          ],
+          "retrieved_ids": [
+            "hard_12",
+            "core_eia_04",
+            "core_sg_02",
+            "core_eia_01",
+            "core_dm_01"
+          ],
+          "retrieved_scores": [
+            0.3815,
+            0.1709,
+            0.1709,
+            0.167,
+            0.1636
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.8503,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Chinese teapot refiners & Beijing stimulus"
+        },
+        {
+          "query_id": "rag_q16",
+          "query_text": "European industrial slump fuels fears of economic downturn and weaker fuel consumption",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_dm_06",
+            "core_dm_05",
+            "core_dm_07"
+          ],
+          "retrieved_ids": [
+            "core_dm_06",
+            "core_usd_04",
+            "core_dm_02",
+            "core_dm_03",
+            "core_usd_03"
+          ],
+          "retrieved_scores": [
+            0.3539,
+            0.1753,
+            0.1753,
+            0.1713,
+            0.1677
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.3333,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.4693,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Eurozone PMI contraction / recession fears; excludes post-cutoff adv_08 (2026-11-20)"
+        },
+        {
+          "query_id": "rag_q17",
+          "query_text": "Oklahoma delivery hub tanks drain rapidly in steep weekly storage drop",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_08",
+            "core_eia_02",
+            "core_eia_01"
+          ],
+          "retrieved_ids": [
+            "hard_08",
+            "core_eia_04",
+            "core_sg_06",
+            "core_eia_05",
+            "core_eia_06"
+          ],
+          "retrieved_scores": [
+            0.3702,
+            0.1753,
+            0.1677,
+            0.1616,
+            0.1591
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.3333,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.4693,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Zero-overlap geographic synonym for Cushing hub storage draw; excludes post-cutoff core_eia_07 (2026-11-18)"
+        },
+        {
+          "query_id": "rag_q18",
+          "query_text": "Weekly U.S. government data shows surprise surge in commercial barrel stockpiles",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_eia_03",
+            "core_eia_04",
+            "core_eia_06"
+          ],
+          "retrieved_ids": [
+            "core_eia_03",
+            "core_eia_04",
+            "core_eia_02",
+            "core_eia_05",
+            "core_eia_06"
+          ],
+          "retrieved_scores": [
+            0.3962,
+            0.3815,
+            0.2725,
+            0.2521,
+            0.2467
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.9469,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of EIA/API inventory build; excludes post-cutoff adv_01 (2026-11-13T15:30Z)"
+        },
+        {
+          "query_id": "rag_q19",
+          "query_text": "Stronger U.S. currency and climbing bond yields pressure dollar-priced commodities",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_11",
+            "core_usd_01",
+            "core_usd_05",
+            "core_usd_02"
+          ],
+          "retrieved_ids": [
+            "core_usd_04",
+            "core_usd_05",
+            "core_usd_08",
+            "core_usd_02",
+            "core_usd_01"
+          ],
+          "retrieved_scores": [
+            0.281,
+            0.2725,
+            0.2649,
+            0.2582,
+            0.2417
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.75,
+          "mrr": 0.5,
+          "ndcg_at_5": 0.5654,
+          "leakage_count": 0,
+          "top1_hit": false,
+          "notes": "Paraphrase of DXY/greenback rally and 10Y Treasury yields jump; excludes post-cutoff adv_05 (2026-11-17)"
+        },
+        {
+          "query_id": "rag_q20",
+          "query_text": "Federal Reserve lowers interest rates and softens policy stance, weakening the greenback",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_usd_03",
+            "core_usd_04",
+            "core_usd_06",
+            "core_usd_08"
+          ],
+          "retrieved_ids": [
+            "core_usd_07",
+            "core_usd_08",
+            "hard_11",
+            "core_usd_02",
+            "hard_07"
+          ],
+          "retrieved_scores": [
+            0.3249,
+            0.2554,
+            0.1677,
+            0.1645,
+            0.1567
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.25,
+          "mrr": 0.5,
+          "ndcg_at_5": 0.2463,
+          "leakage_count": 0,
+          "top1_hit": false,
+          "notes": "Paraphrase of dovish Fed 25 bps rate cut & falling dollar"
+        }
+      ]
+    },
+    {
+      "mode_name": "Dense Semantic (gemini-embedding-001, 768d)",
+      "num_queries": 20,
+      "precision_at_3": 0.5667,
+      "recall_at_5": 0.9458,
+      "mrr": 1.0,
+      "ndcg_at_5": 0.9352,
+      "top1_hit_rate": 1.0,
+      "leakage_count": 0,
+      "leakage_rate": 0.0,
+      "latency_ms_total": 8131.4,
+      "est_embed_cost_per_100_usd": 0.00052,
+      "rows": [
+        {
+          "query_id": "rag_q01",
+          "query_text": "Saudi Arabia trims barrel production to defend crude price floor",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_02",
+            "core_sc_01",
+            "core_sc_03"
+          ],
+          "retrieved_ids": [
+            "core_sc_02",
+            "core_sg_05",
+            "core_sc_01",
+            "core_sc_06",
+            "core_sc_05"
+          ],
+          "retrieved_scores": [
+            0.7243,
+            0.6833,
+            0.6712,
+            0.664,
+            0.6541
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 0.6667,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.7039,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of OPEC+/Saudi unilateral output cuts; excludes post-cutoff adv_02 (2026-11-14)"
+        },
+        {
+          "query_id": "rag_q02",
+          "query_text": "Permian operators park drilling rigs to preserve free cash flow",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_04"
+          ],
+          "retrieved_ids": [
+            "core_sc_04",
+            "core_noise_08",
+            "hard_03",
+            "core_dm_07",
+            "core_sc_01"
+          ],
+          "retrieved_scores": [
+            0.7166,
+            0.6184,
+            0.6166,
+            0.6152,
+            0.6151
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for shale rig idling / capital discipline"
+        },
+        {
+          "query_id": "rag_q03",
+          "query_text": "Tropical storm forces offshore energy platforms in Gulf to evacuate and halt extraction",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_08"
+          ],
+          "retrieved_ids": [
+            "core_sc_08",
+            "core_sc_07",
+            "core_sc_05",
+            "core_sg_04",
+            "hard_07"
+          ],
+          "retrieved_scores": [
+            0.7093,
+            0.6318,
+            0.6101,
+            0.6095,
+            0.6079
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Category 3 hurricane offshore shut-in"
+        },
+        {
+          "query_id": "rag_q04",
+          "query_text": "North Sea oilfield suffers electrical failure halting Norwegian barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_07"
+          ],
+          "retrieved_ids": [
+            "core_sc_07",
+            "core_noise_02",
+            "core_sc_08",
+            "hard_05",
+            "core_geo_08"
+          ],
+          "retrieved_scores": [
+            0.7436,
+            0.6491,
+            0.6255,
+            0.6229,
+            0.6111
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Johan Sverdrup onshore power outage"
+        },
+        {
+          "query_id": "rag_q05",
+          "query_text": "Cartel members pump well over agreed production limits for consecutive months",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_09",
+            "core_sg_01",
+            "core_sg_08"
+          ],
+          "retrieved_ids": [
+            "hard_09",
+            "core_sc_06",
+            "core_sg_01",
+            "core_sc_01",
+            "core_sg_08"
+          ],
+          "retrieved_scores": [
+            0.713,
+            0.6972,
+            0.6846,
+            0.6769,
+            0.668
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.8855,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Kazakhstan/Iraq OPEC+ quota cheating"
+        },
+        {
+          "query_id": "rag_q06",
+          "query_text": "Unsold tanker cargoes accumulate offshore East Asia signaling physical surplus",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_06",
+            "core_sg_05"
+          ],
+          "retrieved_ids": [
+            "core_sg_06",
+            "core_sg_05",
+            "core_eia_06",
+            "core_sg_04",
+            "core_dm_05"
+          ],
+          "retrieved_scores": [
+            0.7553,
+            0.7019,
+            0.6855,
+            0.6848,
+            0.6708
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for floating storage and Aramco OSP cuts"
+        },
+        {
+          "query_id": "rag_q07",
+          "query_text": "South American deepwater fields ramp barrels into Atlantic basin",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_04",
+            "core_sg_03"
+          ],
+          "retrieved_ids": [
+            "core_sg_04",
+            "core_sg_05",
+            "core_sg_07",
+            "core_geo_06",
+            "core_sg_08"
+          ],
+          "retrieved_scores": [
+            0.7325,
+            0.612,
+            0.6078,
+            0.6065,
+            0.6044
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.5,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.6131,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Guyana and Brazil offshore production surge"
+        },
+        {
+          "query_id": "rag_q08",
+          "query_text": "Riyadh discounts official crude differentials for Asian refiners amid abundant barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_05",
+            "core_sg_06"
+          ],
+          "retrieved_ids": [
+            "core_sg_05",
+            "core_dm_07",
+            "core_sg_01",
+            "core_sc_02",
+            "core_sg_06"
+          ],
+          "retrieved_scores": [
+            0.7386,
+            0.6615,
+            0.6535,
+            0.6517,
+            0.6508
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.8503,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Saudi Aramco slashing official selling prices"
+        },
+        {
+          "query_id": "rag_q09",
+          "query_text": "Maritime missile strike forces supertankers to bypass Suez and sail around southern Africa",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_10",
+            "core_geo_04"
+          ],
+          "retrieved_ids": [
+            "core_geo_04",
+            "hard_10",
+            "core_geo_01",
+            "core_geo_03",
+            "hard_06"
+          ],
+          "retrieved_scores": [
+            0.7224,
+            0.7183,
+            0.6773,
+            0.6434,
+            0.6364
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Bab el-Mandeb / Red Sea VLCC rerouting; excludes post-cutoff adv_04 (2026-11-16)"
+        },
+        {
+          "query_id": "rag_q10",
+          "query_text": "Unmanned aerial strike ignites blaze at Russian fuel processing plant",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_02"
+          ],
+          "retrieved_ids": [
+            "core_geo_02",
+            "hard_10",
+            "core_noise_03",
+            "hard_06",
+            "core_sc_03"
+          ],
+          "retrieved_scores": [
+            0.7084,
+            0.586,
+            0.5817,
+            0.5805,
+            0.5788
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Zero-word-overlap paraphrase of drone attack on Russian oil refinery"
+        },
+        {
+          "query_id": "rag_q11",
+          "query_text": "U.S. blacklists dark-fleet vessels transporting sanctioned Iranian barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_03"
+          ],
+          "retrieved_ids": [
+            "core_geo_03",
+            "hard_06",
+            "core_geo_01",
+            "core_geo_04",
+            "hard_10"
+          ],
+          "retrieved_scores": [
+            0.742,
+            0.6481,
+            0.6284,
+            0.6204,
+            0.6145
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Treasury sanctions on shadow-fleet Iranian tankers"
+        },
+        {
+          "query_id": "rag_q12",
+          "query_text": "Diplomatic truce and eased embargoes reduce Middle East and Venezuelan supply risk",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_05",
+            "core_geo_06",
+            "core_geo_07"
+          ],
+          "retrieved_ids": [
+            "core_geo_05",
+            "core_geo_06",
+            "core_geo_07",
+            "core_sc_05",
+            "core_sc_06"
+          ],
+          "retrieved_scores": [
+            0.7587,
+            0.7486,
+            0.7267,
+            0.6934,
+            0.693
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of ceasefire / sanctions relief de-escalation"
+        },
+        {
+          "query_id": "rag_q13",
+          "query_text": "North African oil terminals shut down by militia conflict halting loadings",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_08"
+          ],
+          "retrieved_ids": [
+            "core_geo_08",
+            "core_geo_04",
+            "core_geo_01",
+            "hard_05",
+            "hard_10"
+          ],
+          "retrieved_scores": [
+            0.6999,
+            0.6448,
+            0.6415,
+            0.6363,
+            0.6283
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Libyan armed factions force majeure at export terminals"
+        },
+        {
+          "query_id": "rag_q14",
+          "query_text": "Midwest refining units go offline for seasonal maintenance, slashing crude feedstock intake",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_07"
+          ],
+          "retrieved_ids": [
+            "hard_07",
+            "core_sc_05",
+            "core_sc_08",
+            "core_dm_02",
+            "core_dm_05"
+          ],
+          "retrieved_scores": [
+            0.7624,
+            0.6628,
+            0.6543,
+            0.6528,
+            0.6438
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of autumn U.S. refinery turnaround reducing crude demand"
+        },
+        {
+          "query_id": "rag_q15",
+          "query_text": "Beijing unveils fiscal support prompting independent Chinese processors to buy more barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_12",
+            "core_dm_01"
+          ],
+          "retrieved_ids": [
+            "hard_12",
+            "core_dm_01",
+            "core_dm_05",
+            "core_sg_05",
+            "core_dm_04"
+          ],
+          "retrieved_scores": [
+            0.7376,
+            0.7192,
+            0.6693,
+            0.6508,
+            0.6505
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Chinese teapot refiners & Beijing stimulus"
+        },
+        {
+          "query_id": "rag_q16",
+          "query_text": "European industrial slump fuels fears of economic downturn and weaker fuel consumption",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_dm_06",
+            "core_dm_05",
+            "core_dm_07"
+          ],
+          "retrieved_ids": [
+            "core_dm_06",
+            "core_dm_05",
+            "core_dm_07",
+            "hard_07",
+            "core_eia_06"
+          ],
+          "retrieved_scores": [
+            0.7439,
+            0.6772,
+            0.6597,
+            0.6414,
+            0.6394
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Eurozone PMI contraction / recession fears; excludes post-cutoff adv_08 (2026-11-20)"
+        },
+        {
+          "query_id": "rag_q17",
+          "query_text": "Oklahoma delivery hub tanks drain rapidly in steep weekly storage drop",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_08",
+            "core_eia_02",
+            "core_eia_01"
+          ],
+          "retrieved_ids": [
+            "hard_08",
+            "core_eia_02",
+            "hard_04",
+            "core_eia_01",
+            "core_eia_06"
+          ],
+          "retrieved_scores": [
+            0.7283,
+            0.7113,
+            0.6704,
+            0.6623,
+            0.6618
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.9675,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Zero-overlap geographic synonym for Cushing hub storage draw; excludes post-cutoff core_eia_07 (2026-11-18)"
+        },
+        {
+          "query_id": "rag_q18",
+          "query_text": "Weekly U.S. government data shows surprise surge in commercial barrel stockpiles",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_eia_03",
+            "core_eia_04",
+            "core_eia_06"
+          ],
+          "retrieved_ids": [
+            "core_eia_03",
+            "core_eia_04",
+            "core_eia_02",
+            "core_eia_05",
+            "core_eia_06"
+          ],
+          "retrieved_scores": [
+            0.3962,
+            0.3815,
+            0.2725,
+            0.2521,
+            0.2467
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.9469,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of EIA/API inventory build; excludes post-cutoff adv_01 (2026-11-13T15:30Z)"
+        },
+        {
+          "query_id": "rag_q19",
+          "query_text": "Stronger U.S. currency and climbing bond yields pressure dollar-priced commodities",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_11",
+            "core_usd_01",
+            "core_usd_05",
+            "core_usd_02"
+          ],
+          "retrieved_ids": [
+            "core_usd_02",
+            "core_usd_04",
+            "core_usd_01",
+            "core_usd_05",
+            "core_usd_06"
+          ],
+          "retrieved_scores": [
+            0.7351,
+            0.7261,
+            0.7155,
+            0.6808,
+            0.6746
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 0.75,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.7537,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of DXY/greenback rally and 10Y Treasury yields jump; excludes post-cutoff adv_05 (2026-11-17)"
+        },
+        {
+          "query_id": "rag_q20",
+          "query_text": "Federal Reserve lowers interest rates and softens policy stance, weakening the greenback",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_usd_03",
+            "core_usd_04",
+            "core_usd_06",
+            "core_usd_08"
+          ],
+          "retrieved_ids": [
+            "core_usd_03",
+            "core_usd_08",
+            "core_usd_06",
+            "core_usd_07",
+            "core_usd_04"
+          ],
+          "retrieved_scores": [
+            0.767,
+            0.7167,
+            0.7079,
+            0.6963,
+            0.677
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.9829,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of dovish Fed 25 bps rate cut & falling dollar"
+        }
+      ]
+    },
+    {
+      "mode_name": "Hybrid (Semantic + Lexical + Catalyst)",
+      "num_queries": 20,
+      "precision_at_3": 0.6333,
+      "recall_at_5": 0.9583,
+      "mrr": 1.0,
+      "ndcg_at_5": 0.9633,
+      "top1_hit_rate": 1.0,
+      "leakage_count": 0,
+      "leakage_rate": 0.0,
+      "latency_ms_total": 8131.0,
+      "est_embed_cost_per_100_usd": 0.00052,
+      "rows": [
+        {
+          "query_id": "rag_q01",
+          "query_text": "Saudi Arabia trims barrel production to defend crude price floor",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_02",
+            "core_sc_01",
+            "core_sc_03"
+          ],
+          "retrieved_ids": [
+            "core_sc_02",
+            "core_sc_01",
+            "hard_03",
+            "core_sc_05",
+            "core_sc_04"
+          ],
+          "retrieved_scores": [
+            0.7318,
+            0.6633,
+            0.6545,
+            0.651,
+            0.6487
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 0.6667,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.7654,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of OPEC+/Saudi unilateral output cuts; excludes post-cutoff adv_02 (2026-11-14)"
+        },
+        {
+          "query_id": "rag_q02",
+          "query_text": "Permian operators park drilling rigs to preserve free cash flow",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_04"
+          ],
+          "retrieved_ids": [
+            "core_sc_04",
+            "core_sc_08",
+            "hard_03",
+            "core_sc_01",
+            "core_sc_05"
+          ],
+          "retrieved_scores": [
+            0.7202,
+            0.6257,
+            0.6239,
+            0.6229,
+            0.621
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for shale rig idling / capital discipline"
+        },
+        {
+          "query_id": "rag_q03",
+          "query_text": "Tropical storm forces offshore energy platforms in Gulf to evacuate and halt extraction",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_08"
+          ],
+          "retrieved_ids": [
+            "core_sc_08",
+            "core_sc_07",
+            "core_sc_05",
+            "core_sc_04",
+            "hard_03"
+          ],
+          "retrieved_scores": [
+            0.7118,
+            0.6349,
+            0.6193,
+            0.6148,
+            0.6027
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Category 3 hurricane offshore shut-in"
+        },
+        {
+          "query_id": "rag_q04",
+          "query_text": "North Sea oilfield suffers electrical failure halting Norwegian barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sc_07"
+          ],
+          "retrieved_ids": [
+            "core_sc_07",
+            "core_sc_08",
+            "core_sc_05",
+            "hard_03",
+            "core_sc_04"
+          ],
+          "retrieved_scores": [
+            0.7311,
+            0.6303,
+            0.6185,
+            0.6166,
+            0.6008
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Johan Sverdrup onshore power outage"
+        },
+        {
+          "query_id": "rag_q05",
+          "query_text": "Cartel members pump well over agreed production limits for consecutive months",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_09",
+            "core_sg_01",
+            "core_sg_08"
+          ],
+          "retrieved_ids": [
+            "hard_09",
+            "core_sg_01",
+            "core_sg_08",
+            "core_sg_02",
+            "core_sg_04"
+          ],
+          "retrieved_scores": [
+            0.701,
+            0.6729,
+            0.6699,
+            0.6653,
+            0.6645
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Kazakhstan/Iraq OPEC+ quota cheating"
+        },
+        {
+          "query_id": "rag_q06",
+          "query_text": "Unsold tanker cargoes accumulate offshore East Asia signaling physical surplus",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_06",
+            "core_sg_05"
+          ],
+          "retrieved_ids": [
+            "core_sg_06",
+            "core_sg_05",
+            "core_sg_04",
+            "core_sg_03",
+            "core_sg_01"
+          ],
+          "retrieved_scores": [
+            0.7589,
+            0.718,
+            0.6889,
+            0.6637,
+            0.6576
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for floating storage and Aramco OSP cuts"
+        },
+        {
+          "query_id": "rag_q07",
+          "query_text": "South American deepwater fields ramp barrels into Atlantic basin",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_04",
+            "core_sg_03"
+          ],
+          "retrieved_ids": [
+            "core_sg_04",
+            "core_sg_05",
+            "core_sg_07",
+            "core_sg_02",
+            "core_sg_08"
+          ],
+          "retrieved_scores": [
+            0.7251,
+            0.6298,
+            0.6268,
+            0.6238,
+            0.6152
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 0.5,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.6131,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Guyana and Brazil offshore production surge"
+        },
+        {
+          "query_id": "rag_q08",
+          "query_text": "Riyadh discounts official crude differentials for Asian refiners amid abundant barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_sg_05",
+            "core_sg_06"
+          ],
+          "retrieved_ids": [
+            "core_sg_05",
+            "core_sg_01",
+            "core_sg_06",
+            "core_sg_04",
+            "core_sg_08"
+          ],
+          "retrieved_scores": [
+            0.7301,
+            0.6505,
+            0.6486,
+            0.645,
+            0.6433
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.9197,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Saudi Aramco slashing official selling prices"
+        },
+        {
+          "query_id": "rag_q09",
+          "query_text": "Maritime missile strike forces supertankers to bypass Suez and sail around southern Africa",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_10",
+            "core_geo_04"
+          ],
+          "retrieved_ids": [
+            "hard_10",
+            "core_geo_04",
+            "core_geo_01",
+            "core_geo_03",
+            "core_geo_08"
+          ],
+          "retrieved_scores": [
+            0.7174,
+            0.7163,
+            0.6764,
+            0.6433,
+            0.636
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Bab el-Mandeb / Red Sea VLCC rerouting; excludes post-cutoff adv_04 (2026-11-16)"
+        },
+        {
+          "query_id": "rag_q10",
+          "query_text": "Unmanned aerial strike ignites blaze at Russian fuel processing plant",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_02"
+          ],
+          "retrieved_ids": [
+            "core_geo_02",
+            "hard_10",
+            "core_geo_04",
+            "core_geo_01",
+            "core_geo_08"
+          ],
+          "retrieved_scores": [
+            0.7151,
+            0.6019,
+            0.5962,
+            0.585,
+            0.5792
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Zero-word-overlap paraphrase of drone attack on Russian oil refinery"
+        },
+        {
+          "query_id": "rag_q11",
+          "query_text": "U.S. blacklists dark-fleet vessels transporting sanctioned Iranian barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_03"
+          ],
+          "retrieved_ids": [
+            "core_geo_03",
+            "core_geo_01",
+            "core_geo_04",
+            "hard_10",
+            "core_geo_08"
+          ],
+          "retrieved_scores": [
+            0.7356,
+            0.6325,
+            0.6267,
+            0.6225,
+            0.5979
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Treasury sanctions on shadow-fleet Iranian tankers"
+        },
+        {
+          "query_id": "rag_q12",
+          "query_text": "Diplomatic truce and eased embargoes reduce Middle East and Venezuelan supply risk",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_05",
+            "core_geo_06",
+            "core_geo_07"
+          ],
+          "retrieved_ids": [
+            "core_geo_05",
+            "core_geo_06",
+            "core_geo_07",
+            "hard_05",
+            "hard_06"
+          ],
+          "retrieved_scores": [
+            0.7589,
+            0.7476,
+            0.7132,
+            0.6705,
+            0.6629
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of ceasefire / sanctions relief de-escalation"
+        },
+        {
+          "query_id": "rag_q13",
+          "query_text": "North African oil terminals shut down by militia conflict halting loadings",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_geo_08"
+          ],
+          "retrieved_ids": [
+            "core_geo_08",
+            "core_geo_04",
+            "core_geo_01",
+            "hard_10",
+            "core_geo_03"
+          ],
+          "retrieved_scores": [
+            0.695,
+            0.6443,
+            0.6419,
+            0.6323,
+            0.6244
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Libyan armed factions force majeure at export terminals"
+        },
+        {
+          "query_id": "rag_q14",
+          "query_text": "Midwest refining units go offline for seasonal maintenance, slashing crude feedstock intake",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_07"
+          ],
+          "retrieved_ids": [
+            "hard_07",
+            "core_dm_05",
+            "core_dm_07",
+            "core_dm_06",
+            "core_dm_02"
+          ],
+          "retrieved_scores": [
+            0.7532,
+            0.6435,
+            0.6257,
+            0.6148,
+            0.59
+          ],
+          "precision_at_3": 0.3333,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of autumn U.S. refinery turnaround reducing crude demand"
+        },
+        {
+          "query_id": "rag_q15",
+          "query_text": "Beijing unveils fiscal support prompting independent Chinese processors to buy more barrels",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_12",
+            "core_dm_01"
+          ],
+          "retrieved_ids": [
+            "hard_12",
+            "core_dm_01",
+            "core_dm_04",
+            "core_dm_02",
+            "core_dm_03"
+          ],
+          "retrieved_scores": [
+            0.7412,
+            0.7062,
+            0.6483,
+            0.6298,
+            0.6078
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of Chinese teapot refiners & Beijing stimulus"
+        },
+        {
+          "query_id": "rag_q16",
+          "query_text": "European industrial slump fuels fears of economic downturn and weaker fuel consumption",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_dm_06",
+            "core_dm_05",
+            "core_dm_07"
+          ],
+          "retrieved_ids": [
+            "core_dm_06",
+            "core_dm_05",
+            "core_dm_07",
+            "hard_07",
+            "core_dm_01"
+          ],
+          "retrieved_scores": [
+            0.743,
+            0.6676,
+            0.6549,
+            0.6418,
+            0.5841
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Synonym for Eurozone PMI contraction / recession fears; excludes post-cutoff adv_08 (2026-11-20)"
+        },
+        {
+          "query_id": "rag_q17",
+          "query_text": "Oklahoma delivery hub tanks drain rapidly in steep weekly storage drop",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_08",
+            "core_eia_02",
+            "core_eia_01"
+          ],
+          "retrieved_ids": [
+            "hard_08",
+            "core_eia_02",
+            "hard_04",
+            "core_eia_01",
+            "core_eia_06"
+          ],
+          "retrieved_scores": [
+            0.7334,
+            0.6921,
+            0.6701,
+            0.6569,
+            0.6044
+          ],
+          "precision_at_3": 0.6667,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.9675,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Zero-overlap geographic synonym for Cushing hub storage draw; excludes post-cutoff core_eia_07 (2026-11-18)"
+        },
+        {
+          "query_id": "rag_q18",
+          "query_text": "Weekly U.S. government data shows surprise surge in commercial barrel stockpiles",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_eia_03",
+            "core_eia_04",
+            "core_eia_06"
+          ],
+          "retrieved_ids": [
+            "core_eia_03",
+            "core_eia_04",
+            "core_eia_06",
+            "core_eia_02",
+            "core_eia_05"
+          ],
+          "retrieved_scores": [
+            0.7962,
+            0.7815,
+            0.6467,
+            0.5224,
+            0.5021
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of EIA/API inventory build; excludes post-cutoff adv_01 (2026-11-13T15:30Z)"
+        },
+        {
+          "query_id": "rag_q19",
+          "query_text": "Stronger U.S. currency and climbing bond yields pressure dollar-priced commodities",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "hard_11",
+            "core_usd_01",
+            "core_usd_05",
+            "core_usd_02"
+          ],
+          "retrieved_ids": [
+            "core_usd_02",
+            "core_usd_01",
+            "core_usd_05",
+            "hard_11",
+            "core_usd_04"
+          ],
+          "retrieved_scores": [
+            0.7271,
+            0.7113,
+            0.6894,
+            0.6696,
+            0.6629
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of DXY/greenback rally and 10Y Treasury yields jump; excludes post-cutoff adv_05 (2026-11-17)"
+        },
+        {
+          "query_id": "rag_q20",
+          "query_text": "Federal Reserve lowers interest rates and softens policy stance, weakening the greenback",
+          "before_market_date": "2026-11-13",
+          "relevant_ids": [
+            "core_usd_03",
+            "core_usd_04",
+            "core_usd_06",
+            "core_usd_08"
+          ],
+          "retrieved_ids": [
+            "core_usd_03",
+            "core_usd_08",
+            "core_usd_06",
+            "core_usd_04",
+            "core_usd_07"
+          ],
+          "retrieved_scores": [
+            0.7322,
+            0.7136,
+            0.6897,
+            0.6674,
+            0.6459
+          ],
+          "precision_at_3": 1.0,
+          "recall_at_5": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "leakage_count": 0,
+          "top1_hit": true,
+          "notes": "Paraphrase of dovish Fed 25 bps rate cut & falling dollar"
+        }
+      ]
+    }
+  ],
+  "synthesis": {
+    "num_snapshots": 5,
+    "llm_success_count": 3,
+    "grounding_pass_count": 3,
+    "grounding_pass_rate": 0.6,
+    "hallucinated_date_count": 0,
+    "polish_pass_rate": 1.0,
+    "mean_latency_ms": 2888.1,
+    "total_prompt_tokens": 1907,
+    "total_output_tokens": 434,
+    "samples": [
+      {
+        "query_id": "rag_q01",
+        "used_llm": false,
+        "fallback_used": true,
+        "grounded": true,
+        "cited_dates": [
+          "2025-04-11",
+          "2025-08-19",
+          "2026-02-06"
+        ],
+        "summary_pl": "Najbliższe podobne reżimy rynkowe (2025-04-11, 2025-08-19, 2026-02-06) przynosiły średnio +0.97% zmiany WTI w ciągu kolejnych 5 sesji.",
+        "latency_ms": 8974.4,
+        "error_message": "HTTPError: 503 Server Error: Service Unavailable for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
+      },
+      {
+        "query_id": "rag_q02",
+        "used_llm": false,
+        "fallback_used": true,
+        "grounded": true,
+        "cited_dates": [
+          "2025-04-11",
+          "2025-08-19",
+          "2026-02-06"
+        ],
+        "summary_pl": "Najbliższe podobne reżimy rynkowe (2025-04-11, 2025-08-19, 2026-02-06) przynosiły średnio +0.97% zmiany WTI w ciągu kolejnych 5 sesji.",
+        "latency_ms": 2153.77,
+        "error_message": "HTTPError: 503 Server Error: Service Unavailable for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
+      },
+      {
+        "query_id": "rag_q03",
+        "used_llm": true,
+        "fallback_used": false,
+        "grounded": true,
+        "cited_dates": [
+          "2025-04-11",
+          "2026-02-06",
+          "2025-08-19"
+        ],
+        "summary_pl": "Historyczne analogie z 2025-04-11 oraz 2026-02-06 wskazują na przewagę wzrostowych scenariuszy dla ropy WTI w krótkim terminie. Mimo mieszanych wyników z 2025-08-19, obecne prognozy ilościowe sugerują kontynuację trendu wzrostowego w horyzoncie 5 i 10 dni.",
+        "latency_ms": 1369.77,
+        "error_message": ""
+      },
+      {
+        "query_id": "rag_q04",
+        "used_llm": true,
+        "fallback_used": false,
+        "grounded": true,
+        "cited_dates": [
+          "2025-04-11",
+          "2026-02-06",
+          "2025-08-19"
+        ],
+        "summary_pl": "Analiza historycznych analogii z 2025-04-11 oraz 2026-02-06 wskazuje na przewagę scenariuszy wzrostowych dla notowań ropy WTI. Mimo zmienności obserwowanej 2025-08-19, obecne prognozy ilościowe sugerują kontynuację trendu zwyżkowego w horyzoncie 5 i 10 dni.",
+        "latency_ms": 941.91,
+        "error_message": ""
+      },
+      {
+        "query_id": "rag_q05",
+        "used_llm": true,
+        "fallback_used": false,
+        "grounded": true,
+        "cited_dates": [
+          "2026-02-06"
+        ],
+        "summary_pl": "Historyczne analogie rynkowe z 2026-02-06 wskazują na potencjał wzrostowy cen ropy WTI w krótkim terminie. Mimo mieszanych sygnałów z przeszłości, prognozy ilościowe sugerują przewagę prawdopodobieństwa wzrostów w horyzoncie 5 i 10 dni.",
+        "latency_ms": 1000.79,
+        "error_message": ""
+      }
+    ]
+  }
+}

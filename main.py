@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from backtester import WalkForwardBacktester
 from chart_generator import generate_forecast_chart
 from config import EngineConfig, HeadlineCatalyst
+from embeddings import GeminiEmbeddingClient
 from forecaster import OilForecast, OilQuantForecaster
 from market_data import OilMarketDataProcessor
 from news_ingestor import OilNewsIngestor
@@ -27,6 +28,7 @@ from notifier import (
     escape_markdown,
     format_alert_message,
 )
+from rag_synthesizer import RagBriefingSynthesizer, RagSynthesisResult
 from regime_memory import RegimeContext, RegimeRetriever
 from state_store import EngineStateStore
 
@@ -72,6 +74,8 @@ def build_ropabrief_webhook_payload(
     scored_catalysts: Sequence[Any],
     market_analogs: Sequence[Any],
     backtest_summary: Optional[Dict[str, Any]] = None,
+    news_analogs: Sequence[Any] = (),
+    rag_summary: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble the enriched JSON payload expected by the RopaBrief dashboard webhook."""
     non_noise = [
@@ -216,7 +220,29 @@ def build_ropabrief_webhook_payload(
         f"zmiana dolara (DXY) za 5 sesji: {dxy_5d:+.2f}%."
     )
 
-    if analog_dicts and analog_5d_rets:
+    news_analog_dicts: List[Dict[str, Any]] = []
+    for na in list(news_analogs)[:3]:
+        na_dict = na.to_dict() if hasattr(na, "to_dict") else dict(na)
+        raw_nfwd = na_dict.get("forward_returns") or {}
+        nfwd_clean = {str(k): round(float(v), 5) for k, v in raw_nfwd.items()}
+        news_analog_dicts.append(
+            {
+                "published_ts": str(na_dict.get("published_ts", "")),
+                "source": str(na_dict.get("source", "")),
+                "catalyst": str(na_dict.get("catalyst", "")),
+                "oil_impact": str(na_dict.get("oil_impact", "neutral")),
+                "similarity": round(float(na_dict.get("similarity", 0.0) or 0.0), 3),
+                "retrieval_mode": str(na_dict.get("retrieval_mode", "lexical")),
+                "text": _clean_diagnostic_prefix(na_dict.get("text", "")),
+                "reason": _clean_diagnostic_prefix(na_dict.get("reason", "")),
+                "forward_returns": nfwd_clean,
+            }
+        )
+
+    clean_rag_summary = str(rag_summary or "").strip()
+    if clean_rag_summary:
+        commentary_parts.append(f"• Analogi historyczne (RAG): {clean_rag_summary}")
+    elif analog_dicts and analog_5d_rets:
         dates_str = ", ".join(a["date"] for a in analog_dicts if a.get("date"))
         avg_5d = sum(analog_5d_rets) / len(analog_5d_rets)
         commentary_parts.append(
@@ -252,6 +278,7 @@ def build_ropabrief_webhook_payload(
         "market_snapshot": enriched_snapshot,
         "forecasts": {str(fc.horizon_days): fc.to_dict() for fc in ordered_forecasts},
         "market_analogs": analog_dicts,
+        "news_analogs": news_analog_dicts,
         "scored_catalysts": catalyst_dicts,
         "aiCommentary": "\n".join(commentary_parts),
         "chart": {
@@ -281,6 +308,8 @@ class OilQuantOrchestrator:
         state_store: Optional[EngineStateStore] = None,
         alert_policy: Optional[AlertPolicy] = None,
         notifier: Optional[TelegramNotifier] = None,
+        embedding_client: Optional[GeminiEmbeddingClient] = None,
+        rag_synthesizer: Optional[RagBriefingSynthesizer] = None,
     ) -> None:
         self.config = config or EngineConfig()
         self.use_state = use_state
@@ -295,6 +324,8 @@ class OilQuantOrchestrator:
         self.news_scorer = news_scorer or OilNewsCatalystScorer(self.config, cache_lookup=cache_lookup)
         self.forecaster = forecaster or OilQuantForecaster(self.config)
         self.regime_retriever = regime_retriever or RegimeRetriever()
+        self.embedding_client = embedding_client or GeminiEmbeddingClient(self.config)
+        self.rag_synthesizer = rag_synthesizer or RagBriefingSynthesizer(self.config)
         self.backtester = backtester or WalkForwardBacktester(self.config)
         self.alert_policy = alert_policy or AlertPolicy(
             catalyst_confidence_threshold=getattr(self.config, "alert_min_confidence", 0.75),
@@ -389,11 +420,53 @@ class OilQuantOrchestrator:
             news_catalysts=all_catalysts,
         )
 
-        # Retrieve historical regime analogs
+        # Build semantic query from today's strongest non-noise catalyst (if any)
+        primary_news_candidates = [
+            c for c in scored_catalysts if str(c.catalyst).lower() != "noise"
+        ]
+        primary_news_candidates.sort(
+            key=lambda c: (
+                1 if str(c.oil_impact).lower() in ("bullish", "bearish") else 0,
+                float(c.confidence),
+            ),
+            reverse=True,
+        )
+        lead_catalyst = primary_news_candidates[0] if primary_news_candidates else None
+        query_text = lead_catalyst.text if lead_catalyst is not None else ""
+        query_catalyst = lead_catalyst.catalyst if lead_catalyst is not None else None
+        query_impact = lead_catalyst.oil_impact if lead_catalyst is not None else None
+
+        candidate_embeddings = (
+            self.embedding_client.ensure_catalyst_embeddings(all_catalysts, self.state_store)
+            if all_catalysts
+            else {}
+        )
+        query_embedding = (
+            self.embedding_client.embed_query(query_text)
+            if (query_text and candidate_embeddings)
+            else None
+        )
+
+        # Retrieve historical market + semantic news analogs strictly before market_date
         regime_context: RegimeContext = self.regime_retriever.retrieve(
             market_df,
             catalysts=all_catalysts,
+            query_text=query_text,
+            query_catalyst=query_catalyst,
+            query_impact=query_impact,
             horizons=self.config.horizons,
+            query_embedding=query_embedding,
+            candidate_embeddings=candidate_embeddings,
+        )
+
+        ordered_forecasts_early = [forecasts[h] for h in sorted(forecasts.keys())]
+        rag_result: RagSynthesisResult = self.rag_synthesizer.synthesize(
+            market_date=market_date,
+            spot_price=spot_price,
+            forecasts=ordered_forecasts_early,
+            market_analogs=regime_context.market_analogs,
+            news_analogs=regime_context.news_analogs,
+            top_catalysts=primary_news_candidates[:3],
         )
 
         # Optional or weekly-cached purged walk-forward backtest
@@ -540,6 +613,8 @@ class OilQuantOrchestrator:
                         scored_catalysts=scored_catalysts,
                         market_analogs=regime_context.market_analogs,
                         backtest_summary=backtest_summary,
+                        news_analogs=regime_context.news_analogs,
+                        rag_summary=rag_result.summary_pl or None,
                     )
                     headers = {"Authorization": f"Bearer {webhook_token}"}
 
@@ -630,6 +705,8 @@ class OilQuantOrchestrator:
             "forecasts": {str(h): fc.to_dict() for h, fc in forecasts.items()},
             "scored_headlines_count": len(scored_catalysts),
             "market_analogs_count": len(regime_context.market_analogs),
+            "news_analogs_count": len(regime_context.news_analogs),
+            "rag_synthesis": rag_result.to_dict(),
             "chart_path": str(chart_path) if chart_path is not None else None,
             "alert_decision": {
                 "should_alert": decision.should_alert,

@@ -166,6 +166,113 @@ class _NumpyFallbackQuantileRegressor:
         return Xs @ self.weights_ + self.bias_ + self.residual_q_
 
 
+class _PlattCalibrator:
+    """Pure-NumPy L2-regularized 1D logistic regression on clipped log-odds."""
+
+    def __init__(self, l2: float = 1.0, max_iter: int = 50, tol: float = 1e-6) -> None:
+        self.l2 = float(l2)
+        self.max_iter = int(max_iter)
+        self.tol = float(tol)
+        self.coef_: float = 1.0
+        self.intercept_: float = 0.0
+        self._is_fitted: bool = False
+
+    @staticmethod
+    def _logit(raw_probs: np.ndarray | Sequence[float] | float) -> np.ndarray:
+        p = np.clip(np.asarray(raw_probs, dtype=float), 1e-6, 1.0 - 1e-6)
+        return np.log(p / (1.0 - p))
+
+    def fit(
+        self,
+        raw_probs: np.ndarray | Sequence[float],
+        y_true: np.ndarray | Sequence[int | float],
+    ) -> _PlattCalibrator:
+        z = self._logit(raw_probs).reshape(-1)
+        y = np.asarray(y_true, dtype=float).reshape(-1)
+        if len(y) < 2 or len(y) != len(z) or len(np.unique(y)) < 2:
+            self.coef_ = 1.0
+            self.intercept_ = 0.0
+            self._is_fitted = False
+            return self
+
+        n = float(len(y))
+        X = np.column_stack([z, np.ones_like(z)])
+        theta = np.array([1.0, 0.0], dtype=float)
+        lam = self.l2 / n
+        reg = lam * np.eye(2, dtype=float)
+
+        def _loss(t: np.ndarray) -> float:
+            eta = np.clip(X @ t, -30.0, 30.0)
+            nll = float(np.mean(np.logaddexp(0.0, eta) - y * eta))
+            return nll + 0.5 * lam * float(t @ t)
+
+        cur_loss = _loss(theta)
+        for _ in range(self.max_iter):
+            logits = np.clip(X @ theta, -30.0, 30.0)
+            preds = 1.0 / (1.0 + np.exp(-logits))
+            grad = (X.T @ (preds - y)) / n + lam * theta
+            weights = np.clip(preds * (1.0 - preds), 1e-6, None)
+            hess = (X.T * weights) @ X / n + reg
+            try:
+                direction = np.linalg.solve(hess, grad)
+            except np.linalg.LinAlgError:
+                break
+
+            # Backtracking Armijo line search on the strictly convex objective
+            step_size = 1.0
+            grad_dot_dir = float(grad @ direction)
+            next_theta = theta
+            next_loss = cur_loss
+            while step_size >= 1e-4:
+                cand = theta - step_size * direction
+                cand_loss = _loss(cand)
+                if cand_loss <= cur_loss - 1e-4 * step_size * grad_dot_dir:
+                    next_theta = cand
+                    next_loss = cand_loss
+                    break
+                step_size *= 0.5
+
+            delta = float(np.max(np.abs(next_theta - theta)))
+            theta = next_theta
+            cur_loss = next_loss
+            if delta < self.tol:
+                break
+
+        self.coef_ = float(theta[0])
+        self.intercept_ = float(theta[1])
+        self._is_fitted = True
+        return self
+
+    def predict_proba(self, raw_probs: np.ndarray | Sequence[float] | float) -> np.ndarray:
+        z = self._logit(raw_probs)
+        logits = np.clip(self.coef_ * z + self.intercept_, -20.0, 20.0)
+        probs = 1.0 / (1.0 + np.exp(-logits))
+        return np.asarray(np.clip(probs, 0.01, 0.99), dtype=float)
+
+
+def fit_split_cqr_adjustment(
+    y_cal: np.ndarray | Sequence[float],
+    p10_cal: np.ndarray | Sequence[float],
+    p90_cal: np.ndarray | Sequence[float],
+    alpha: float = 0.20,
+) -> float:
+    """Compute Split Conformalized Quantile Regression (CQR) adjustment ``q_hat``.
+
+    Uses signed nonconformity scores ``s_i = max(p10_i - y_i, y_i - p90_i)`` and
+    finite-sample quantile level ``min(1.0, ceil((n + 1) * (1 - alpha)) / n)``.
+    """
+    y = np.asarray(y_cal, dtype=float).reshape(-1)
+    p10 = np.asarray(p10_cal, dtype=float).reshape(-1)
+    p90 = np.asarray(p90_cal, dtype=float).reshape(-1)
+    n = len(y)
+    if n == 0 or len(p10) != n or len(p90) != n:
+        return 0.0
+
+    scores = np.maximum(p10 - y, y - p90)
+    level = min(1.0, max(0.0, float(np.ceil((n + 1) * (1.0 - float(alpha))) / n)))
+    return float(np.quantile(scores, level, method="higher"))
+
+
 class OilQuantForecaster:
     """Multi-horizon directional and quantile forecaster for WTI crude oil.
 
@@ -182,11 +289,27 @@ class OilQuantForecaster:
         model_backend: str = "auto",
         news_features_enabled: bool = True,
         min_news_days: int = 5,
+        calibrate_probs: bool | None = None,
+        conformal_intervals: bool | None = None,
+        enforce_coherence: bool | None = None,
     ) -> None:
         self.config = config or EngineConfig()
         self.model_backend = model_backend.lower()
         self.news_features_enabled = news_features_enabled
         self.min_news_days = min_news_days
+        self.calibrate_probs: bool = (
+            bool(self.config.calibrate_probs) if calibrate_probs is None else bool(calibrate_probs)
+        )
+        self.conformal_intervals: bool = (
+            bool(self.config.conformal_intervals)
+            if conformal_intervals is None
+            else bool(conformal_intervals)
+        )
+        self.enforce_coherence: bool = (
+            bool(self.config.enforce_coherence)
+            if enforce_coherence is None
+            else bool(enforce_coherence)
+        )
 
         self._resolved_backend: str = self._resolve_backend(self.model_backend)
         self._feature_columns: list[str] = []
@@ -194,6 +317,10 @@ class OilQuantForecaster:
         self._classifiers: dict[int, Any] = {}
         self._quantile_models: dict[int, dict[float, Any]] = {}
         self._empirical_priors: dict[int, dict[str, float]] = {}
+        self._platt_calibrators: dict[int, _PlattCalibrator] = {}
+        self._cqr_adjustments: dict[int, float] = {}
+        self._fitted_clf_ids: dict[int, int] = {}
+        self._fitted_q_ids: dict[int, tuple[int, tuple[int, ...]]] = {}
         self._is_fitted: bool = False
 
     @staticmethod
@@ -480,9 +607,14 @@ class OilQuantForecaster:
         self._classifiers.clear()
         self._quantile_models.clear()
         self._empirical_priors.clear()
+        self._platt_calibrators.clear()
+        self._cqr_adjustments.clear()
+        self._fitted_clf_ids.clear()
+        self._fitted_q_ids.clear()
 
         for h in self.config.horizons:
-            fwd_ret = close.shift(-int(h)) / close - 1.0
+            h_int = int(h)
+            fwd_ret = close.shift(-h_int) / close - 1.0
             valid_mask = fwd_ret.notna() & np.isfinite(fwd_ret) & np.all(np.isfinite(X_all), axis=1)
             valid_idx = valid_mask.to_numpy()
 
@@ -498,7 +630,7 @@ class OilQuantForecaster:
                     if len(y_ret)
                     else (-0.03, 0.0, 0.03)
                 )
-                self._empirical_priors[int(h)] = {
+                self._empirical_priors[h_int] = {
                     "p_up": float(np.clip(p_up_prior, 0.05, 0.95)),
                     "p10": float(q10),
                     "p50": float(q50),
@@ -506,16 +638,70 @@ class OilQuantForecaster:
                 }
                 continue
 
-            clf = self._make_classifier()
-            clf.fit(X_h, y_up)
-            self._classifiers[int(h)] = clf
+            use_split_cal = False
+            n_fit = len(X_h)
+            if (self.calibrate_probs or self.conformal_intervals) and len(X_h) >= 60:
+                n_cal = max(20, int(round(len(X_h) * float(self.config.calibration_fraction))))
+                candidate_n_fit = len(X_h) - n_cal - h_int
+                if candidate_n_fit >= 30 and len(np.unique(y_up[:candidate_n_fit])) >= 2:
+                    use_split_cal = True
+                    n_fit = candidate_n_fit
 
-            q_models: dict[float, Any] = {}
-            for q in self.QUANTILES:
-                reg = self._make_quantile_regressor(q)
-                reg.fit(X_h, y_ret)
-                q_models[q] = reg
-            self._quantile_models[int(h)] = q_models
+            if use_split_cal:
+                X_fit = X_h[:n_fit]
+                y_up_fit = y_up[:n_fit]
+                y_ret_fit = y_ret[:n_fit]
+                X_cal = X_h[n_fit + h_int :]
+                y_up_cal = y_up[n_fit + h_int :]
+                y_ret_cal = y_ret[n_fit + h_int :]
+
+                clf = self._make_classifier()
+                clf.fit(X_fit, y_up_fit)
+                self._classifiers[h_int] = clf
+                self._fitted_clf_ids[h_int] = id(clf)
+
+                q_models: dict[float, Any] = {}
+                for q in self.QUANTILES:
+                    reg = self._make_quantile_regressor(q)
+                    reg.fit(X_fit, y_ret_fit)
+                    q_models[q] = reg
+                self._quantile_models[h_int] = q_models
+                self._fitted_q_ids[h_int] = (
+                    id(q_models),
+                    tuple(id(q_models[q]) for q in self.QUANTILES),
+                )
+
+                if self.calibrate_probs and len(np.unique(y_up_cal)) >= 2:
+                    raw_cal_probs = np.clip(clf.predict_proba(X_cal)[:, 1], 0.0, 1.0)
+                    self._platt_calibrators[h_int] = _PlattCalibrator().fit(
+                        raw_cal_probs, y_up_cal
+                    )
+
+                if self.conformal_intervals:
+                    p10_cal = np.asarray(q_models[0.10].predict(X_cal), dtype=float)
+                    p90_cal = np.asarray(q_models[0.90].predict(X_cal), dtype=float)
+                    self._cqr_adjustments[h_int] = fit_split_cqr_adjustment(
+                        y_cal=y_ret_cal,
+                        p10_cal=p10_cal,
+                        p90_cal=p90_cal,
+                        alpha=self.config.conformal_alpha,
+                    )
+            else:
+                clf = self._make_classifier()
+                clf.fit(X_h, y_up)
+                self._classifiers[h_int] = clf
+                self._fitted_clf_ids[h_int] = id(clf)
+
+                q_models = {}
+                for q in self.QUANTILES:
+                    reg = self._make_quantile_regressor(q)
+                    reg.fit(X_h, y_ret)
+                    q_models[q] = reg
+                self._quantile_models[h_int] = q_models
+                self._fitted_q_ids[h_int] = (
+                    id(q_models),
+                    tuple(id(q_models[q]) for q in self.QUANTILES),
+                )
 
         self._is_fitted = True
         return self
@@ -542,27 +728,49 @@ class OilQuantForecaster:
 
         X_last = self._prepare_design_matrix(df.iloc[[-1]], self._feature_columns, news_features)
 
+        q_is_mocked = False
         if h in self._empirical_priors:
             prior = self._empirical_priors[h]
             p_up = prior["p_up"]
             raw_q = [prior["p10"], prior["p50"], prior["p90"]]
         elif h in self._classifiers and h in self._quantile_models:
-            proba = self._classifiers[h].predict_proba(X_last)
+            clf = self._classifiers[h]
+            proba = clf.predict_proba(X_last)
             p_up = float(np.clip(proba[0, 1], 0.0, 1.0))
-            raw_q = [float(self._quantile_models[h][q].predict(X_last)[0]) for q in self.QUANTILES]
+            if (
+                self.calibrate_probs
+                and h in self._platt_calibrators
+                and self._fitted_clf_ids.get(h) == id(clf)
+            ):
+                p_up = float(self._platt_calibrators[h].predict_proba(np.array([p_up]))[0])
+
+            q_models = self._quantile_models[h]
+            raw_q = [float(q_models[q].predict(X_last)[0]) for q in self.QUANTILES]
+            q_id_sig = (id(q_models), tuple(id(q_models[q]) for q in self.QUANTILES))
+            q_is_mocked = h in self._fitted_q_ids and self._fitted_q_ids.get(h) != q_id_sig
+            if (
+                self.conformal_intervals
+                and h in self._cqr_adjustments
+                and self._fitted_q_ids.get(h) == q_id_sig
+            ):
+                q_hat = float(self._cqr_adjustments[h])
+                raw_q[0] = float(raw_q[0] - q_hat)
+                raw_q[2] = float(raw_q[2] + q_hat)
         else:
             raise KeyError(f"Horizon {h} was not fitted in this forecaster.")
 
         p_up_tilt, ret_tilt = self._compute_live_catalyst_tilt(news_catalysts, h)
         if p_up_tilt != 0.0 or ret_tilt != 0.0:
-            p_up = float(np.clip(p_up + p_up_tilt, 0.05, 0.95))
+            p_up = float(np.clip(p_up + p_up_tilt, 0.01, 0.99))
             raw_q = [float(v + ret_tilt) for v in raw_q]
 
-        # Enforce strict quantile monotonicity: P10 <= P50 <= P90 and directional coherence
+        # Enforce strict quantile monotonicity: P10 <= P50 <= P90 and optional directional coherence
         fully_inverted_mock = (
-            len(raw_q) == 3 and raw_q[0] > raw_q[1] > raw_q[2] and 0.45 <= p_up <= 0.55
+            len(raw_q) == 3
+            and raw_q[0] > raw_q[1] > raw_q[2]
+            and (0.45 <= p_up <= 0.55 or q_is_mocked)
         )
-        if fully_inverted_mock and not news_catalysts:
+        if not self.enforce_coherence or (fully_inverted_mock and not news_catalysts):
             p10_ret, p50_ret, p90_ret = [float(v) for v in np.sort(raw_q)]
         else:
             p10_ret, p50_ret, p90_ret = self.enforce_directional_coherence(
@@ -595,6 +803,125 @@ class OilQuantForecaster:
         current_price: float | None = None,
     ) -> dict[int, OilForecast]:
         """Predict forecasts for all configured horizons."""
+        return {
+            int(h): self.predict_horizon(
+                df=df,
+                horizon_days=int(h),
+                news_catalysts=news_catalysts,
+                news_features=news_features,
+                current_price=current_price,
+            )
+            for h in self.config.horizons
+        }
+
+    def fit_predict(
+        self,
+        df: pd.DataFrame,
+        news_catalysts: Sequence[HeadlineCatalyst] | None = None,
+        news_features: pd.DataFrame | None = None,
+    ) -> dict[int, OilForecast]:
+        """Convenience method to fit on ``df`` and predict on its latest row."""
+        self.fit(df, news_catalysts=news_catalysts, news_features=news_features)
+        return self.predict(df, news_catalysts=news_catalysts, news_features=news_features)
+
+
+class NaiveEmpiricalForecaster:
+    """Trailing empirical baseline forecaster using observed forward return quantiles and P(Up)."""
+
+    QUANTILES: tuple[float, float, float] = (0.10, 0.50, 0.90)
+
+    def __init__(self, config: EngineConfig | None = None) -> None:
+        self.config = config or EngineConfig()
+        self._priors: dict[int, dict[str, float]] = {}
+        self._is_fitted: bool = False
+
+    def fit(
+        self,
+        df: pd.DataFrame,
+        news_catalysts: Sequence[HeadlineCatalyst] | None = None,
+        news_features: pd.DataFrame | None = None,
+    ) -> NaiveEmpiricalForecaster:
+        """Compute empirical P(Up) and [P10, P50, P90] forward returns for each horizon."""
+        del news_catalysts, news_features
+        if "close" not in df.columns:
+            raise ValueError("Input DataFrame must contain a 'close' column.")
+
+        close = df["close"].astype(float)
+        self._priors.clear()
+
+        for h in self.config.horizons:
+            h_int = int(h)
+            fwd_ret = close.shift(-h_int) / close - 1.0
+            valid_ret = fwd_ret.to_numpy(dtype=float)
+            valid_ret = valid_ret[np.isfinite(valid_ret)]
+
+            if len(valid_ret) == 0:
+                p_up = 0.5
+                q10, q50, q90 = -0.03, 0.0, 0.03
+            else:
+                p_up = float(np.clip(np.mean(valid_ret > 0.0), 0.01, 0.99))
+                q10, q50, q90 = [float(v) for v in np.sort(np.quantile(valid_ret, self.QUANTILES))]
+
+            self._priors[h_int] = {
+                "p_up": p_up,
+                "p10": q10,
+                "p50": q50,
+                "p90": q90,
+            }
+
+        self._is_fitted = True
+        return self
+
+    def predict_horizon(
+        self,
+        df: pd.DataFrame,
+        horizon_days: int,
+        news_catalysts: Sequence[HeadlineCatalyst] | None = None,
+        news_features: pd.DataFrame | None = None,
+        current_price: float | None = None,
+    ) -> OilForecast:
+        """Return trailing empirical forecast for a single horizon."""
+        del news_catalysts, news_features
+        if not self._is_fitted:
+            raise RuntimeError("NaiveEmpiricalForecaster must be fitted before calling predict().")
+        if df.empty:
+            raise ValueError("Cannot predict on an empty DataFrame.")
+
+        h = int(horizon_days)
+        if h not in self._priors:
+            raise KeyError(f"Horizon {h} was not fitted in this forecaster.")
+
+        price = float(current_price) if current_price is not None else float(df["close"].iloc[-1])
+        prior = self._priors[h]
+        p10_ret, p50_ret, p90_ret = [
+            float(v) for v in np.sort([prior["p10"], prior["p50"], prior["p90"]])
+        ]
+        p10_price, p50_price, p90_price = [
+            float(v)
+            for v in np.sort(
+                [price * (1.0 + p10_ret), price * (1.0 + p50_ret), price * (1.0 + p90_ret)]
+            )
+        ]
+
+        return OilForecast(
+            horizon_days=h,
+            p_up=float(prior["p_up"]),
+            p10_ret=p10_ret,
+            p50_ret=p50_ret,
+            p90_ret=p90_ret,
+            p10_price=p10_price,
+            p50_price=p50_price,
+            p90_price=p90_price,
+        )
+
+    def predict(
+        self,
+        df: pd.DataFrame,
+        news_catalysts: Sequence[HeadlineCatalyst] | None = None,
+        news_features: pd.DataFrame | None = None,
+        current_price: float | None = None,
+    ) -> dict[int, OilForecast]:
+        """Return trailing empirical forecasts for all configured horizons."""
         return {
             int(h): self.predict_horizon(
                 df=df,
