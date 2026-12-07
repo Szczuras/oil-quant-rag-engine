@@ -51,8 +51,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run unit tests
+            - name: Run unit tests
         run: pytest -q tests
+
+      - name: Run offline catalyst eval regression gate
+        run: python evals/catalyst_eval.py --mode keyword --no-save --min-catalyst-f1 0.70 --min-impact-f1 0.65 --max-sign-flip-rate 0.10
+
+      - name: Run offline RAG zero-leakage eval gate
+        run: python evals/rag_eval.py --mode lexical --no-save --max-leakage-rate 0.0
+
+      - name: Run offline forecast calibration eval gate
+        run: python evals/forecast_ablation.py --mode synthetic --no-save --max-brier 0.30 --min-coverage-80 0.65
 
       - name: Restore SQLite engine state
         uses: actions/cache@v4
@@ -69,10 +78,7 @@ jobs:
           INPUT_BACKTEST: ${{ inputs.backtest }}
           INPUT_LOOKBACK: ${{ inputs.lookback }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.1-flash-lite' }}
           ROPABRIEF_WEBHOOK_URL: ${{ secrets.ROPABRIEF_WEBHOOK_URL }}
           ROPABRIEF_WEBHOOK_TOKEN: ${{ secrets.ROPABRIEF_WEBHOOK_TOKEN }}
         run: |
