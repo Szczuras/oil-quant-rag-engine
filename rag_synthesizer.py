@@ -1,4 +1,4 @@
-"""Grounded Polish RAG briefing synthesizer with deterministic date-citation verification."""
+"""Grounded Polish RAG briefing synthesizer with date-citation verifier."""
 
 from __future__ import annotations
 
