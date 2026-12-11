@@ -1,4 +1,4 @@
-"""Purged walk-forward backtester for multi-horizon oil quant forecasts."""
+"""Purged walk-forward backtester with pinball, Brier, ECE, and coverage metrics."""
 
 from __future__ import annotations
 
