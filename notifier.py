@@ -1,4 +1,4 @@
-"""Telegram notification client and alert policy for the Oil Quant RAG Engine."""
+"""Telegram alert policy and MarkdownV2 briefing formatter."""
 
 from __future__ import annotations
 
