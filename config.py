@@ -1,4 +1,4 @@
-"""Configuration and core data models for the Oil Quant + RAG Engine."""
+"""Configuration dataclasses and constants for Oil Quant RAG Engine."""
 
 from __future__ import annotations
 
