@@ -100,6 +100,18 @@ def test_market_data_never_backfills_secondary_assets() -> None:
     assert df.index.min() >= frames["BZ=F"].index[0]
 
 
+def test_market_data_drops_sunday_futures_open_rows() -> None:
+    proc = OilMarketDataProcessor()
+    frames = _make_synthetic_asset_frames(n_days=80, seed=13)
+    # Inject a Sunday futures-open row into CL=F
+    sunday = pd.Timestamp("2024-05-05")  # Sunday
+    assert sunday.dayofweek == 6
+    frames["CL=F"].loc[sunday] = frames["CL=F"].iloc[-1]
+    df = proc.prepare_features(frames)
+    assert (df.index.dayofweek < 5).all()
+    assert sunday not in df.index
+
+
 def test_oil_forecast_enforces_monotonicity() -> None:
     with pytest.raises(ValueError):
         OilForecast(

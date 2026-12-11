@@ -290,6 +290,8 @@ class OilMarketDataProcessor:
         if idx.tz is not None:
             idx = idx.tz_convert("UTC").tz_localize(None)
         out.index = idx.normalize()
+        # Keep only Mon-Fri trading sessions (drop Sunday evening futures-open artifacts)
+        out = out[out.index.dayofweek < 5]
         out = out[~out.index.duplicated(keep="last")].sort_index()
         return out
 
