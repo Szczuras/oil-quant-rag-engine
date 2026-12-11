@@ -1,4 +1,4 @@
-"""Orchestrator and CLI entrypoint for the Oil Quant RAG Engine."""
+"""End-to-end pipeline orchestrator, CLI entrypoint, and RopaBrief webhook."""
 
 from __future__ import annotations
 
