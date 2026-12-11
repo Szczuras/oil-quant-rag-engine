@@ -1,4 +1,4 @@
-"""Dark-mode mobile-optimized WTI forecast fan chart generator for Telegram & RopaBrief."""
+"""Dark-mode WTI P10-P50-P90 quantile fan chart generator."""
 
 from __future__ import annotations
 
