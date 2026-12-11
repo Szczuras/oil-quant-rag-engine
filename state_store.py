@@ -1,4 +1,4 @@
-"""SQLite state store for engine runs, alert delivery tracking, and headline catalyst cache."""
+"""SQLite persistence for forecast runs, scored headlines, and vector embeddings."""
 
 from __future__ import annotations
 
