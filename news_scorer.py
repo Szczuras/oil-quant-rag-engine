@@ -1,4 +1,4 @@
-"""Oil-market news catalyst classification via Gemini REST API with deterministic keyword fallback."""
+"""Structured Gemini oil catalyst classifier with deterministic keyword fallback."""
 
 from __future__ import annotations
 
