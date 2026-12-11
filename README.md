@@ -1,18 +1,13 @@
 # Oil Quant RAG Engine
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](requirements.txt)
-[![Tests](https://img.shields.io/badge/tests-55%20passing-22C55E)](tests/)
-[![Eval Gates](https://img.shields.io/badge/CI%20eval%20gates-3%20offline%20%240-0EA5E9)](evals/)
-[![Live Dashboard](https://img.shields.io/badge/dashboard-RopaBrief%20Live-F59E0B)](https://ropabrief.onrender.com)
-
-Daily multi-horizon quantitative forecasting, zero-lookahead semantic RAG, and structured news catalyst scoring engine for **WTI (`CL=F`)** and **Brent (`BZ=F`)** crude oil. Publishes automated Polish briefings and quantile fan charts to Telegram and the **[RopaBrief](https://ropabrief.onrender.com)** web dashboard for ~`$0.06/month` on GitHub Actions.
+Daily multi-horizon quantitative forecasting, zero-lookahead semantic RAG, and structured news catalyst scoring engine for **WTI (`CL=F`)** and **Brent (`BZ=F`)** crude oil. Publishes automated Polish briefings and quantile fan charts to Telegram and the [RopaBrief](https://ropabrief.onrender.com) dashboard (~`$0.06/month` on GitHub Actions).
 
 ![WTI Crude Oil P10-P50-P90 Quantile Forecast Fan Chart](docs/wti_forecast_example.png)
 
-### Measured Highlights (Verified via Automated Eval Suites)
-- **LLM Catalyst Classification (`evals/catalyst_eval.py`):** `0.931` Catalyst Macro-F1, `0.949` Impact Macro-F1, **`0/76` directional sign flips**, **`100%` accuracy at `conf >= 0.65` (71/71)**, and **`100%` (8/8) live prompt-injection defense** at `$0.0253` / 100 headlines.
-- **Zero-Lookahead Semantic RAG (`evals/rag_eval.py`):** Hybrid `gemini-embedding-001` (`768d` Matryoshka, SQLite `float32` BLOB cache) lifted paraphrase retrieval to **`MRR 1.000`**, **`nDCG@5 0.963`**, **`Top-1 100%`**, **`0.0%` lookahead leakage**, and **`0` hallucinated dates** in grounded Polish synthesis.
-- **Purged Walk-Forward Calibration (`evals/forecast_ablation.py`):** Split Conformalized Quantile Regression (Split CQR) closed raw 80% interval under-coverage from **`71.0% → 79.1%` (5D)** and **`68.1% → 80.8%` (10D)** across 1,208 live 5-year WTI rows.
+### Benchmark Summary
+- **News Catalyst Scoring (`evals/catalyst_eval.py`):** `0.931` Catalyst Macro-F1, `0.949` Impact Macro-F1, `0/76` directional sign flips, `100%` accuracy at `conf >= 0.65` (71/71), and `8/8` live prompt-injection pass rate (`$0.0253` / 100 headlines).
+- **Semantic RAG Retrieval (`evals/rag_eval.py`):** Hybrid `gemini-embedding-001` (`768d`, SQLite `float32` cache) reaches `MRR 1.000`, `nDCG@5 0.963`, `Top-1 100%`, `0.0%` lookahead leakage, and `0` hallucinated dates in grounded Polish synthesis.
+- **Forecast Calibration (`evals/forecast_ablation.py`):** Split CQR lifts 80% interval empirical coverage from `71.0% -> 79.1%` (5D) and `68.1% -> 80.8%` (10D) across 1,208 live 5-year WTI rows.
 
 ## Architecture
 
