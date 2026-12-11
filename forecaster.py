@@ -1,4 +1,4 @@
-"""Quant forecasting models for WTI crude oil direction and return quantiles."""
+"""Multi-horizon WTI quantile forecaster with Platt scaling and Split CQR."""
 
 from __future__ import annotations
 
