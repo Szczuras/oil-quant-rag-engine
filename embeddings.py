@@ -1,4 +1,4 @@
-"""Dense semantic embedding client with SQLite cache-first lookup for Oil Quant RAG Engine."""
+"""Gemini 768d embedding client with SQLite cache-first vector lookup."""
 
 from __future__ import annotations
 
