@@ -1,4 +1,4 @@
-"""Market data ingestion and strictly causal feature engineering for WTI crude oil."""
+"""WTI, Brent, and macro market data ingestion and causal feature pipeline."""
 
 from __future__ import annotations
 
