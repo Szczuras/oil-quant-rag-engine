@@ -1,4 +1,4 @@
-"""Historical market-regime and semantic news-catalyst retrieval with strict lookahead guards."""
+"""Zero-lookahead market regime and hybrid semantic news analog retriever."""
 
 from __future__ import annotations
 
