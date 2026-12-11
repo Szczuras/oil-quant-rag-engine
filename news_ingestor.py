@@ -1,4 +1,4 @@
-"""RSS and Atom news ingestion with retries, HTML stripping, deduplication, and UTC timestamps."""
+"""RSS and Atom news ingestor with defusedxml hardening and deduplication."""
 
 from __future__ import annotations
 
